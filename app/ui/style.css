@@ -145,6 +145,7 @@ body {
   box-shadow: 0 0 0 0.5px var(--border);
 }
 .seg-btn.disabled { opacity: 0.45; cursor: default; }
+.seg-btn.arm { color: var(--danger); box-shadow: 0 0 0 0.5px var(--danger); }
 .seg-btn:disabled { pointer-events: none; }
 
 /* sliders */

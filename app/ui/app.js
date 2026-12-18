@@ -168,15 +168,56 @@
 
   const SOURCES = [
     { label: "USB-C", code: 8, known: true },
-    { label: "DP", known: false },
+    { label: "DP", code: 7, known: true },
     { label: "HDMI 1", known: false },
     { label: "HDMI 2", known: false },
   ];
+
+  let armedSource = null;
+  function disarmSource() {
+    if (!armedSource) return;
+    clearTimeout(armedSource.timer);
+    armedSource.btn.textContent = armedSource.label;
+    armedSource.btn.classList.remove("arm");
+    armedSource = null;
+  }
+
+  async function switchInput(s) {
+    const r = await call({ id: "input", value: s.code });
+    if (!(r && r.ok)) {
+      toast((r && r.error) || "切换输入源失败", true);
+      return;
+    }
+    toast(
+      s.code === 7
+        ? "已切到 DP：面板会随 USB-C 失联，切回需在 PC 端或 OSD 操作"
+        : "已切到 " + s.label
+    );
+    await refresh(true);
+  }
+
+  function requestSourceSwitch(btn, s) {
+    if (!armedSource || armedSource.code !== s.code) {
+      disarmSource();
+      btn.classList.add("arm");
+      btn.textContent = "确认切到 " + s.label + "？";
+      armedSource = {
+        btn,
+        code: s.code,
+        label: s.label,
+        timer: setTimeout(disarmSource, 3500),
+      };
+      return;
+    }
+    disarmSource();
+    switchInput(s);
+  }
 
   function renderSources() {
     const seg = $("sourceSeg");
     const sec = $("sourceSection");
     seg.innerHTML = "";
+    armedSource = null;
     const inp = S.controls.input;
     if (!inp) {
       sec.classList.add("hidden");
@@ -192,11 +233,14 @@
         b.title = "该输入口的 DDC 码值尚未实测，暂不开放";
       } else if (inp.value === s.code) {
         b.classList.add("active");
+        b.disabled = true;
         b.title = "当前输入";
       } else {
-        b.disabled = true;
-        b.classList.add("disabled");
-        b.title = "当前不在该输入（切换功能待输入源映射完成后开放）";
+        b.title =
+          s.code === 7
+            ? "切到 DP（台式机）；切换后本面板会因 DDC 失联关闭，需在 PC 端或 OSD 切回 USB-C"
+            : "切到 " + s.label;
+        b.addEventListener("click", () => requestSourceSwitch(b, s));
       }
       seg.append(b);
     }

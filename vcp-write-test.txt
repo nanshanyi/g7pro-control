@@ -37,3 +37,11 @@ OSD 档位 -> 回读：标准=5（RGB 28/28/28 复位后），冷色=8，暖色=
 注意：固件 OSD 回读与 DDC 语义不完全一一对应（标准/暖色都回读 5）；
 预设模式下直接写 RGB 增益 0x16/18/1A 会被忽略（实测写 28 读回仍为 50/50/42），仅自定义档可改。
 测试结束经 OSD 重置恢复：0x14=5，RGB=28/28/28（亮度为重置默认 72）。
+
+
+== input source mapping ==
+USB-C = 8 (Mac, 0x60 readback 8)
+DP    = 7 (PC on DP input: GetVCP 0x60 ret=True cur=7 max=14, luminance 0x10=72)
+PC SetVCPFeature(0x60, 8) -> ret=True, monitor switched to USB-C; afterwards PC GetVCP failed 0xC0262589 (inactive input DDC unreachable)
+0x60 write 4 from Mac: ACKed but readback stayed 8 (rejected/no effect)
+HDMI1 / HDMI2: unknown
