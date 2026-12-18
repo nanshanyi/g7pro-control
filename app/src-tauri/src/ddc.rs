@@ -48,10 +48,12 @@ impl SetOut {
 }
 
 /// 已确认可由这台 27G7S-PRO 控制的项目（id, 上限）。
-/// 上限来自实测：亮度/对比度/RGB 100，音量按 0–100 显示（固件 max 报 65535），
-/// mute 1=静音 2=取消静音，input 当前已知值 8=USB-C。
+/// 上限来自实测：亮度/对比度/RGB 增益 100，音量按 0–100 显示
+/// （固件 max 报 65535），mute 1=静音 2=取消静音，input 当前已知值 8=USB-C，
+/// color_temp=0x14（固件 max 12，仅接受 5/8/11/12）。
 /// 电源模式 (0xD6) 已移除：关屏可由系统完成，软件也唤不醒已休眠的显示器，风险大于价值。
-pub const SPECS: [(&str, i64); 8] = [
+/// 黑电平 RGB（0x6C/6E/70）虽实测可写，但对应 OSD 选项不明、属工厂校准级参数，未纳入界面。
+pub const SPECS: [(&str, i64); 9] = [
     ("luminance", 100),
     ("contrast", 100),
     ("red", 100),
@@ -60,6 +62,7 @@ pub const SPECS: [(&str, i64); 8] = [
     ("volume", 100),
     ("mute", 2),
     ("input", 14),
+    ("color_temp", 12),
 ];
 
 pub fn spec_max(id: &str) -> Option<i64> {
@@ -195,12 +198,20 @@ mod imp {
             .cloned()
     }
 
+    /// 控件 id → m1ddc 命令参数：命名控件直接用名字，新增项走打补丁的 0xNN 十六进制码。
+    fn ddc_arg(id: &str) -> String {
+        match id {
+            "color_temp" => "0x14".to_string(),
+            other => other.to_string(),
+        }
+    }
+
     fn get_control(bin: &str, display: u32, id: &str) -> Option<i64> {
         let args = vec![
             "display".to_string(),
             display.to_string(),
             "get".to_string(),
-            id.to_string(),
+            ddc_arg(id),
         ];
         // 唤醒瞬间链路会短暂丢应答（实测唤醒 1–2 秒内约 1/5 次 “no valid reply”）：
         // 明确“不支持”才立即放弃，其余最多再试 2 次；正常状态下一次即成功。
@@ -282,7 +293,7 @@ mod imp {
             "display".to_string(),
             idx.to_string(),
             "set".to_string(),
-            id.to_string(),
+            ddc_arg(id),
             val.to_string(),
         ];
         let (code, out, err) = run(&bin, &args);
@@ -296,8 +307,14 @@ mod imp {
             };
             return SetOut::fail(msg);
         }
-        // 读回真实值
-        let rb = get_control(&bin, idx, id).unwrap_or(val);
+        // 写后读回校验：这台固件偶发第一次 set 返回成功但未生效（尤其 0x14），
+        // 读回不一致时补写一次再返回最终读回值。
+        let mut rb = get_control(&bin, idx, id).unwrap_or(val);
+        if rb != val {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let _ = run(&bin, &args);
+            rb = get_control(&bin, idx, id).unwrap_or(rb);
+        }
         SetOut {
             ok: true,
             value: rb,
@@ -310,7 +327,7 @@ mod imp {
 mod imp {
     use super::*;
 
-    const VCP: [(&str, u8); 8] = [
+    const VCP: [(&str, u8); 9] = [
         ("luminance", 0x10),
         ("contrast", 0x12),
         ("red", 0x16),
@@ -319,6 +336,7 @@ mod imp {
         ("volume", 0x62),
         ("mute", 0x8D),
         ("input", 0x60),
+        ("color_temp", 0x14),
     ];
 
     /// 探测时选中的物理显示器（描述, 枚举序号）。写入只针对同一台。
@@ -521,7 +539,12 @@ mod imp {
             return SetOut::fail(format!("目标显示器「{}」未连接，已取消写入", target_name));
         };
         let ok = unsafe { SetVCPFeature(mons[i].h, code, val) };
-        let rb = get_vcp(mons[i].h, code).map(|(cur, _)| cur).unwrap_or(val as i64);
+        let mut rb = get_vcp(mons[i].h, code).map(|(cur, _)| cur).unwrap_or(val as i64);
+        if ok != 0 && rb != val as i64 {
+            // 与 macOS 相同：写后读回不一致时补写一次
+            unsafe { SetVCPFeature(mons[i].h, code, val) };
+            rb = get_vcp(mons[i].h, code).map(|(cur, _)| cur).unwrap_or(rb);
+        }
         destroy_all(&mons);
         if ok != 0 {
             SetOut {

@@ -82,6 +82,11 @@
     const val = el("span", "slider-val", String(c.value));
     row.append(range, val);
     if (opts.mute && S.controls.mute) row.append(buildMuteButton());
+    if (opts.disabled) {
+      range.disabled = true;
+      row.classList.add("disabled");
+      row.title = opts.disabledTitle || "当前不可调";
+    }
 
     range.addEventListener("input", () => {
       const v = Number(range.value);
@@ -149,12 +154,12 @@
   function updateSummaries() {
     const c = S.controls;
     const sum = $("sumColor");
-    if (c.red || c.green || c.blue) {
-      const parts = [c.red, c.green, c.blue].map((x) => (x ? x.value : "–"));
-      sum.textContent = "RGB " + parts.join(" / ");
-    } else {
-      sum.textContent = "";
-    }
+    const rgbTxt =
+      c.red || c.green || c.blue
+        ? "RGB " + [c.red, c.green, c.blue].map((x) => (x ? x.value : "–")).join(" / ")
+        : "";
+    const ctLabel = c.color_temp ? colorTempState().label : "";
+    sum.textContent = [ctLabel, rgbTxt].filter(Boolean).join(" · ");
     const mb = $("muteBtn");
     if (mb) syncMuteButton(mb);
   }
@@ -199,17 +204,97 @@
 
   /* ---------- color ---------- */
 
+  // 0x14 色温预设：固件只接受 5/8/11/12；OSD 回读与 DDC 语义不完全一一对应
+  // （OSD 标准与暖色都回读 5，需用 RGB 增益区分；DDC 写 5 会切到暖色）。
+  const CT_OPTIONS = [
+    { value: 5, label: "暖色" },
+    { value: 8, label: "冷色" },
+    { value: 11, label: "预设 11" },
+    { value: 12, label: "自定义" },
+  ];
+
+  function colorTempState() {
+    const ct = S.controls.color_temp;
+    const r = S.controls.red;
+    const g = S.controls.green;
+    const b = S.controls.blue;
+    if (!ct) return { label: "", standard: false };
+    const rgb = r && g && b ? [r.value, g.value, b.value] : null;
+    if (ct.value === 5) {
+      if (rgb && rgb[0] === 28 && rgb[1] === 28 && rgb[2] === 28) return { label: "标准", standard: true };
+      if (rgb && rgb[0] === 50 && rgb[1] === 50 && rgb[2] === 42) return { label: "暖色", standard: false };
+      return { label: "预设 5", standard: false };
+    }
+    if (ct.value === 8) return { label: "冷色", standard: false };
+    if (ct.value === 11) return { label: "预设 11", standard: false };
+    if (ct.value === 12) return { label: "自定义", standard: false };
+    return { label: "预设 " + ct.value, standard: false };
+  }
+
+  function renderColorTemp() {
+    const row = $("colorTempRow");
+    const sel = $("colorTempSelect");
+    const ct = S.controls.color_temp;
+    if (!ct) {
+      row.classList.add("hidden");
+      sel.innerHTML = "";
+      return;
+    }
+    row.classList.remove("hidden");
+    const state = colorTempState();
+    sel.innerHTML = "";
+    if (state.standard) {
+      const o = el("option", "", "标准（OSD）");
+      o.value = "";
+      sel.append(o);
+    }
+    for (const opt of CT_OPTIONS) {
+      const o = el("option", "", opt.label);
+      o.value = String(opt.value);
+      sel.append(o);
+    }
+    if (state.standard) sel.value = "";
+    else sel.value = CT_OPTIONS.some((o) => o.value === ct.value) ? String(ct.value) : "5";
+  }
+
+  async function setColorTemp(v) {
+    const r = await call({ id: "color_temp", value: v });
+    if (!(r && r.ok)) {
+      toast((r && r.error) || "切换色温失败", true);
+      renderColorTemp();
+      return;
+    }
+    const hit = CT_OPTIONS.find((o) => o.value === r.value);
+    toast("色温已切换：" + (hit ? hit.label : "值 " + r.value));
+    await refresh(true);
+  }
+
   function renderColor() {
+    renderColorTemp();
+    const ct = S.controls.color_temp;
+    // 实测：预设色温档下 RGB 增益只读（写 0x16/18/1A 被忽略），仅「自定义」(12) 可调
+    const presetLocked = !!(ct && ct.value !== 12);
     const rows = $("rgbRows");
     rows.innerHTML = "";
     let have = 0;
     for (const [id, label] of RGB) {
       if (S.controls[id]) {
-        rows.append(makeSliderRow(id, label));
+        rows.append(
+          makeSliderRow(id, label, {
+            disabled: presetLocked,
+            disabledTitle: "预设色温档下 RGB 增益只读，切到「自定义」后可调",
+          })
+        );
         have++;
       }
     }
-    $("disc-color").classList.toggle("hidden", have === 0);
+    const hint = $("colorHint");
+    if (hint) {
+      hint.textContent = presetLocked
+        ? "当前为预设色温档，RGB 增益只读；切到「自定义」后可调"
+        : "自定义档下 RGB 增益（0–100）直接写入显示器色彩矩阵";
+    }
+    $("disc-color").classList.toggle("hidden", have === 0 && !ct);
     updateSummaries();
   }
 
@@ -421,6 +506,13 @@
     $("refreshBtn").addEventListener("click", () => refresh(true));
     $("retryBtn").addEventListener("click", () => refresh(true));
     $("addPresetBtn").addEventListener("click", startSavePreset);
+    $("colorTempSelect").addEventListener("change", (e) => {
+      const raw = e.target.value;
+      if (!raw) return;
+      const v = Number(raw);
+      if (!CT_OPTIONS.some((o) => o.value === v)) return;
+      setColorTemp(v);
+    });
 
     try {
       presets = await invoke("list_presets");

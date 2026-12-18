@@ -51,8 +51,16 @@ struct Preset {
     values: BTreeMap<String, i64>,
 }
 
-const PRESET_IDS: [&str; 7] = [
-    "luminance", "contrast", "red", "green", "blue", "volume", "mute",
+/// 预设包含的控制项（应用顺序即此顺序：先色温预设，再亮度/对比度/RGB，最后音量）
+const PRESET_IDS: [&str; 8] = [
+    "color_temp",
+    "luminance",
+    "contrast",
+    "red",
+    "green",
+    "blue",
+    "volume",
+    "mute",
 ];
 
 fn presets_path(app: &AppHandle) -> PathBuf {

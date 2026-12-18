@@ -295,3 +295,18 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0
   z-index: 10;
 }
 .toast.err { background: var(--danger); color: #fff; }
+
+/* 色温预设与只读态 */
+.ct-row { display: flex; align-items: center; gap: 8px; height: 28px; margin-bottom: 6px; }
+.ct-label { font-size: 12px; flex: 1; }
+.ct-select {
+  height: 24px; padding: 0 6px;
+  border-radius: 6px; border: 0.5px solid var(--border);
+  background: transparent; color: var(--fg);
+  font-family: inherit; font-size: 12px; outline: none; cursor: pointer;
+}
+.ct-select:focus { border-color: var(--accent); }
+.slider-row.disabled { opacity: 0.45; }
+.slider-row.disabled .slider { pointer-events: none; }
+
+.mono-muted { color: var(--muted-fg); font-size: 11px; font-variant-numeric: tabular-nums; }
