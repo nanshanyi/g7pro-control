@@ -1,0 +1,29 @@
+== write test 2026-12-18 23:34:12 ==
+0x6C orig=50 -> set 51 (rc=0) readback=51 -> restore 50 (rc=0) final=50
+0x6E orig=50 -> set 51 (rc=0) readback=51 -> restore 50 (rc=0) final=50
+0x70 orig=50 -> set 51 (rc=0) readback=51 -> restore 50 (rc=0) final=50
+0x14 orig=5 -> set 6 (rc=0) readback=5 -> restore 5 (rc=0) final=5
+0x0E orig=50 -> set 51 (rc=0) readback=50 -> restore 50 (rc=0) final=50
+0x3E orig=50 -> set 51 (rc=0) readback=50 -> restore 50 (rc=0) final=50
+0x20 orig=0 -> set 1 (rc=0) readback=0 -> restore 0 (rc=0) final=0
+0x30 orig=0 -> set 1 (rc=0) readback=0 -> restore 0 (rc=0) final=0
+0x1E orig=0 -> set 1 (rc=0) readback=0 -> restore 0 (rc=0) final=0
+0x14 set 1 -> readback 5
+0x14 set 12 -> readback 12
+0x14 restore 5 -> 5
+== 0x14 accepted value scan ==
+set 0 -> readback 5
+set 1 -> readback 5
+set 2 -> readback 5
+set 3 -> readback 5
+set 4 -> readback 5
+set 5 -> readback 5
+set 6 -> readback 5
+set 7 -> readback 5
+set 8 -> readback 8
+set 9 -> readback 5
+set 10 -> readback 5
+set 11 -> readback 11
+set 12 -> readback 12
+set 13 -> readback 5
+final: 5
