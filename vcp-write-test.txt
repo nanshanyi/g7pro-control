@@ -27,3 +27,9 @@ set 11 -> readback 11
 set 12 -> readback 12
 set 13 -> readback 5
 final: 5
+
+== 0x14 mapping (OSD observed by user) ==
+5  = 默认（测试前原值）
+8  = 冷色
+11 = 偏暖
+12 = 自定义
