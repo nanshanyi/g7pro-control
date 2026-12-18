@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>G7Pro 控制</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="panel" class="panel">
+    <header class="header">
+      <div class="app-icon" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+      </div>
+      <div class="head-text">
+        <div class="model" id="modelName">—</div>
+        <div class="sub"><span class="dot" id="statusDot"></span><span id="statusText">连接中…</span></div>
+      </div>
+      <button class="icon-btn" id="refreshBtn" title="刷新" type="button">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.4"/><path d="M20 5v6h-6"/></svg>
+      </button>
+    </header>
+
+    <div id="stateBox" class="state-box hidden">
+      <div class="state-title" id="stateTitle">未发现可控制的外接显示器</div>
+      <div class="state-msg" id="stateMsg"></div>
+      <button class="btn" id="retryBtn" type="button">重新扫描</button>
+    </div>
+
+    <div id="mainArea" class="hidden">
+      <section class="section" id="sourceSection">
+        <div class="section-label">信号源</div>
+        <div class="seg" id="sourceSeg"></div>
+      </section>
+
+      <section class="section" id="fastControls"></section>
+
+      <div class="divider"></div>
+
+      <section class="disc" id="disc-color">
+        <button class="disc-head" data-disc="color" type="button">
+          <svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+          <span class="disc-title">色彩</span>
+          <span class="disc-sum" id="sumColor"></span>
+        </button>
+        <div class="disc-body">
+          <div id="rgbRows"></div>
+          <div class="hint">增益直接写入显示器硬件色彩矩阵，立即生效</div>
+        </div>
+      </section>
+
+      <div class="divider"></div>
+
+      <section class="disc" id="disc-advanced">
+        <button class="disc-head" data-disc="advanced" type="button">
+          <svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+          <span class="disc-title">高级</span>
+          <span class="disc-sum">电源模式 · 原始 VCP</span>
+        </button>
+        <div class="disc-body">
+          <div class="adv-row" id="standbyRow">
+            <span class="adv-label">电源模式 <span class="mono-muted">0xD6</span></span>
+            <input class="num-input" id="standbyInput" type="number" min="0" max="255" step="1" />
+            <button class="btn-sm" id="standbyApply" type="button">应用</button>
+          </div>
+          <div class="hint">原始 VCP / 厂商私有码：待 capabilities 接入后开放</div>
+        </div>
+      </section>
+
+      <div class="divider"></div>
+
+      <footer class="footer">
+        <span class="footer-label">预设</span>
+        <div class="preset-list" id="presetList"></div>
+        <button class="chip-ghost" id="addPresetBtn" type="button">+ 保存</button>
+      </footer>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

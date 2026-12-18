@@ -1,0 +1,465 @@
+(() => {
+  const { invoke } = window.__TAURI__.core;
+
+  const META = {
+    luminance: { label: "亮度" },
+    contrast: { label: "对比度" },
+    volume: { label: "音量", mute: true },
+  };
+  const RGB = [
+    ["red", "红"],
+    ["green", "绿"],
+    ["blue", "蓝"],
+  ];
+
+  const SVG_MUTED =
+    '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="m16 9 5 6M21 9l-5 6"/></svg>';
+  const SVG_SOUND =
+    '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
+
+  let S = { ok: false, display: "", error: "", input_label: "", controls: {} };
+  let presets = [];
+  let openDisc = { color: false, advanced: false };
+  try {
+    const saved = JSON.parse(localStorage.getItem("g7pro.openDisc") || "null");
+    if (saved && typeof saved === "object") openDisc = Object.assign(openDisc, saved);
+  } catch (e) {}
+
+  const timers = {};
+  const $ = (id) => document.getElementById(id);
+
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+
+  function pct(v, max) {
+    const m = Math.max(Number(max), 1);
+    return Math.max(0, Math.min(100, (Number(v) / m) * 100));
+  }
+
+  function applyFill(range, v, max) {
+    range.style.setProperty("--p", pct(v, max).toFixed(1) + "%");
+  }
+
+  let toastTimer = null;
+  function toast(msg, err) {
+    const t = $("toast");
+    t.textContent = msg;
+    t.className = "toast" + (err ? " err" : "");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.add("hidden"), 2600);
+  }
+
+  async function call(args, name = "set_value") {
+    try {
+      return await invoke(name, args);
+    } catch (e) {
+      return { ok: false, error: typeof e === "string" ? e : (e && e.message) || String(e) };
+    }
+  }
+
+  /* ---------- sliders ---------- */
+
+  function makeSliderRow(id, label, opts) {
+    opts = opts || {};
+    const c = S.controls[id];
+    const row = el("div", "slider-row");
+    row.dataset.id = id;
+    row.append(el("span", "slider-label", label));
+
+    const range = el("input", "slider");
+    range.type = "range";
+    range.min = "0";
+    range.max = String(c.max);
+    range.step = "1";
+    range.value = String(c.value);
+    range.setAttribute("aria-label", label);
+    applyFill(range, c.value, c.max);
+
+    const val = el("span", "slider-val", String(c.value));
+    row.append(range, val);
+    if (opts.mute && S.controls.mute) row.append(buildMuteButton());
+
+    range.addEventListener("input", () => {
+      const v = Number(range.value);
+      val.textContent = String(v);
+      applyFill(range, v, c.max);
+      clearTimeout(timers[id]);
+      timers[id] = setTimeout(() => writeControl(id, v, range, val), 250);
+    });
+    return row;
+  }
+
+  async function writeControl(id, v, range, val) {
+    const c = S.controls[id];
+    const r = await call({ id, value: v });
+    if (r && r.ok) {
+      c.value = r.value;
+      if (r.value !== v) {
+        range.value = String(r.value);
+        val.textContent = String(r.value);
+        applyFill(range, r.value, c.max);
+      }
+    } else {
+      range.value = String(c.value);
+      val.textContent = String(c.value);
+      applyFill(range, c.value, c.max);
+      toast((r && r.error) || "写入失败", true);
+    }
+    updateSummaries();
+  }
+
+  function buildMuteButton() {
+    const b = el("button", "mute-btn");
+    b.type = "button";
+    b.id = "muteBtn";
+    syncMuteButton(b);
+    b.addEventListener("click", async () => {
+      const m = S.controls.mute;
+      if (!m) return;
+      const next = m.value === 1 ? 2 : 1;
+      const r = await call({ id: "mute", value: next });
+      if (r && r.ok) {
+        m.value = r.value;
+        syncMuteButton(b);
+        updateSummaries();
+        toast(r.value === 1 ? "已静音" : "已取消静音");
+      } else {
+        toast((r && r.error) || "切换静音失败", true);
+      }
+    });
+    return b;
+  }
+
+  function syncMuteButton(b) {
+    const m = S.controls.mute;
+    const muted = !!(m && m.value === 1);
+    b.innerHTML = muted ? SVG_MUTED : SVG_SOUND;
+    b.classList.toggle("muted", muted);
+    b.title = muted ? "取消静音" : "静音";
+    b.setAttribute("aria-label", b.title);
+  }
+
+  function updateSummaries() {
+    const c = S.controls;
+    const sum = $("sumColor");
+    if (c.red || c.green || c.blue) {
+      const parts = [c.red, c.green, c.blue].map((x) => (x ? x.value : "–"));
+      sum.textContent = "RGB " + parts.join(" / ");
+    } else {
+      sum.textContent = "";
+    }
+    const mb = $("muteBtn");
+    if (mb) syncMuteButton(mb);
+  }
+
+  /* ---------- source ---------- */
+
+  const SOURCES = [
+    { label: "USB-C", code: 8, known: true },
+    { label: "DP", known: false },
+    { label: "HDMI 1", known: false },
+    { label: "HDMI 2", known: false },
+  ];
+
+  function renderSources() {
+    const seg = $("sourceSeg");
+    const sec = $("sourceSection");
+    seg.innerHTML = "";
+    const inp = S.controls.input;
+    if (!inp) {
+      sec.classList.add("hidden");
+      return;
+    }
+    sec.classList.remove("hidden");
+    for (const s of SOURCES) {
+      const b = el("button", "seg-btn", s.label);
+      b.type = "button";
+      if (!s.known) {
+        b.disabled = true;
+        b.classList.add("disabled");
+        b.title = "该输入口的 DDC 码值尚未实测，暂不开放";
+      } else if (inp.value === s.code) {
+        b.classList.add("active");
+        b.title = "当前输入";
+      } else {
+        b.disabled = true;
+        b.classList.add("disabled");
+        b.title = "当前不在该输入（切换功能待输入源映射完成后开放）";
+      }
+      seg.append(b);
+    }
+  }
+
+  /* ---------- color ---------- */
+
+  function renderColor() {
+    const rows = $("rgbRows");
+    rows.innerHTML = "";
+    let have = 0;
+    for (const [id, label] of RGB) {
+      if (S.controls[id]) {
+        rows.append(makeSliderRow(id, label));
+        have++;
+      }
+    }
+    $("disc-color").classList.toggle("hidden", have === 0);
+    updateSummaries();
+  }
+
+  /* ---------- advanced ---------- */
+
+  let standbyArm = null;
+  function bindStandby() {
+    const btn = $("standbyApply");
+    btn.addEventListener("click", async () => {
+      if (!S.controls.standby) return;
+      const raw = $("standbyInput").value.trim();
+      const v = Number(raw);
+      if (!/^\d+$/.test(raw) || !Number.isInteger(v) || v < 0 || v > 255) {
+        toast("电源模式需为 0–255 的整数", true);
+        return;
+      }
+      if (!standbyArm) {
+        btn.classList.add("arm");
+        btn.textContent = "再点一次确认";
+        standbyArm = setTimeout(() => {
+          standbyArm = null;
+          btn.classList.remove("arm");
+          btn.textContent = "应用";
+        }, 3000);
+        return;
+      }
+      clearTimeout(standbyArm);
+      standbyArm = null;
+      btn.classList.remove("arm");
+      btn.textContent = "应用";
+      const r = await call({ id: "standby", value: v });
+      if (r && r.ok) {
+        S.controls.standby.value = r.value;
+        $("standbyInput").value = String(r.value);
+        toast("电源模式已写入 " + r.value);
+      } else {
+        toast((r && r.error) || "写入电源模式失败", true);
+      }
+    });
+  }
+
+  /* ---------- presets ---------- */
+
+  function renderPresets() {
+    const list = $("presetList");
+    [...list.children].forEach((c) => {
+      if (!c.classList.contains("preset-input")) c.remove();
+    });
+    const frag = document.createDocumentFragment();
+    for (const p of presets) {
+      const chip = el("div", "preset-chip");
+      const apply = el("button", "preset-apply", p.name);
+      apply.type = "button";
+      apply.title = "应用预设";
+      apply.addEventListener("click", () => applyPreset(p.name));
+
+      const del = el("button", "preset-del", "×");
+      del.type = "button";
+      del.title = "删除预设";
+      del.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        try {
+          presets = await invoke("delete_preset", { name: p.name });
+        } catch (e2) {}
+        renderPresets();
+      });
+
+      chip.append(apply, del);
+      frag.append(chip);
+    }
+    list.append(frag);
+  }
+
+  async function applyPreset(name) {
+    let res;
+    try {
+      res = await invoke("apply_preset", { name });
+    } catch (e) {
+      toast(typeof e === "string" ? e : "应用预设失败", true);
+      return;
+    }
+    const bad = (res || []).filter((r) => !r.ok);
+    if (bad.length) toast("部分写入失败：" + (bad[0].error || "未知错误"), true);
+    else toast("已应用预设「" + name + "」");
+    await refresh(false);
+  }
+
+  function startSavePreset() {
+    if (document.querySelector(".preset-input")) return;
+    const addBtn = $("addPresetBtn");
+    addBtn.classList.add("hidden");
+    const inp = el("input", "preset-input");
+    inp.type = "text";
+    inp.placeholder = "预设名，回车保存";
+    inp.maxLength = 20;
+    $("presetList").append(inp);
+    inp.focus();
+
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      inp.remove();
+      addBtn.classList.remove("hidden");
+    };
+
+    inp.addEventListener("keydown", async (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") {
+        const name = inp.value.trim();
+        if (!name) {
+          finish();
+          return;
+        }
+        try {
+          presets = await invoke("save_preset", { name });
+          finish();
+          renderPresets();
+          toast("已保存预设「" + name + "」");
+        } catch (err) {
+          toast(typeof err === "string" ? err : (err && err.message) || "保存失败", true);
+        }
+      } else if (e.key === "Escape") {
+        finish();
+      }
+    });
+    inp.addEventListener("blur", () => setTimeout(finish, 120));
+  }
+
+  /* ---------- render ---------- */
+
+  function applyDiscUI() {
+    for (const k of ["color", "advanced"]) {
+      const sec = $("disc-" + k);
+      if (sec) sec.classList.toggle("open", !!openDisc[k]);
+    }
+  }
+
+  function render() {
+    const model = $("modelName");
+    const status = $("statusText");
+    const dot = $("statusDot");
+    const stateBox = $("stateBox");
+    const mainArea = $("mainArea");
+
+    if (!S.ok) {
+      model.textContent = "未发现显示器";
+      status.textContent = "未连接";
+      dot.classList.remove("on");
+      $("stateTitle").textContent = "未发现可控制的外接显示器";
+      $("stateMsg").textContent =
+        S.error || "请确认显示器已开机，并处于 USB-C 输入（DDC/CI 需在 OSD 中开启）";
+      stateBox.classList.remove("hidden");
+      mainArea.classList.add("hidden");
+      return;
+    }
+
+    model.textContent = S.display || "显示器";
+    status.textContent = (S.input_label || "已连接") + " 输入 · 已连接";
+    dot.classList.add("on");
+    stateBox.classList.add("hidden");
+    mainArea.classList.remove("hidden");
+
+    renderSources();
+
+    const fast = $("fastControls");
+    fast.innerHTML = "";
+    for (const id of ["luminance", "contrast", "volume"]) {
+      if (S.controls[id]) {
+        fast.append(makeSliderRow(id, META[id].label, { mute: !!META[id].mute }));
+      }
+    }
+    renderColor();
+
+    const st = S.controls.standby;
+    $("standbyRow").classList.toggle("hidden", !st);
+    if (st) {
+      const inp = $("standbyInput");
+      if (document.activeElement !== inp) inp.value = String(st.value);
+    }
+
+    applyDiscUI();
+    renderPresets();
+    updateSummaries();
+  }
+
+  let busy = false;
+  async function refresh(showSpinner) {
+    if (busy) return;
+    busy = true;
+    const btn = $("refreshBtn");
+    if (showSpinner) btn.classList.add("spin");
+    let p;
+    try {
+      p = await invoke("probe");
+    } catch (e) {
+      p = { ok: false, error: String(e) };
+    }
+    S.ok = !!(p && p.ok);
+    S.display = (p && p.display) || "";
+    S.error = (p && p.error) || "";
+    S.input_label = (p && p.input_label) || "";
+    S.controls = (p && p.controls) || {};
+    busy = false;
+    btn.classList.remove("spin");
+    render();
+  }
+
+  function bindDisc() {
+    document.querySelectorAll(".disc-head").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const k = btn.dataset.disc;
+        openDisc[k] = !openDisc[k];
+        try {
+          localStorage.setItem("g7pro.openDisc", JSON.stringify(openDisc));
+        } catch (e) {}
+        applyDiscUI();
+      });
+    });
+  }
+
+  function bindResize() {
+    const panel = $("panel");
+    let last = 0;
+    const fire = () => {
+      const h = Math.ceil(panel.getBoundingClientRect().height);
+      if (h <= 0 || h === last) return;
+      last = h;
+      invoke("resize_panel", { height: h }).catch(() => {});
+    };
+    if (window.ResizeObserver) new ResizeObserver(fire).observe(panel);
+    window.addEventListener("resize", fire);
+  }
+
+  async function init() {
+    bindDisc();
+    bindStandby();
+    bindResize();
+
+    $("refreshBtn").addEventListener("click", () => refresh(true));
+    $("retryBtn").addEventListener("click", () => refresh(true));
+    $("addPresetBtn").addEventListener("click", startSavePreset);
+
+    try {
+      presets = await invoke("list_presets");
+    } catch (e) {
+      presets = [];
+    }
+
+    await refresh(true);
+
+    window.addEventListener("focus", () => refresh(false));
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();

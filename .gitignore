@@ -1,0 +1,16 @@
+# 依赖与构建产物
+/app/node_modules/
+/app/src-tauri/target/
+/app/src-tauri/gen/
+*.app
+.DS_Store
+
+# vendor/m1ddc 的编译产物（源码已随仓库提交）
+/vendor/m1ddc/m1ddc
+/vendor/m1ddc/*.o
+/vendor/m1ddc/*.d
+/vendor/m1ddc/libm1ddc.a
+/vendor/m1ddc/.DS_Store
+
+# 早期 SwiftUI 方向的未完成草图（已弃用，仅本地保留）
+/Sources/

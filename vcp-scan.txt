@@ -1,0 +1,65 @@
+0x01 ERR: DDC communication failure: no valid reply 
+0x02 ERR: DDC communication failure: no valid reply 
+0x03 ERR: DDC communication failure: no valid reply 
+0x04 ERR: DDC communication failure: no valid reply 
+0x05 ERR: DDC communication failure: no valid reply 
+0x06 ERR: DDC communication failure: no valid reply 
+0x07 ERR: DDC communication failure: no valid reply 
+0x08 ERR: DDC communication failure: no valid reply 
+0x09 ERR: DDC communication failure: no valid reply 
+0x0A ERR: DDC communication failure: no valid reply 
+0x0B ERR: DDC communication failure: no valid reply 
+0x0C ERR: DDC communication failure: no valid reply 
+0x0D ERR: DDC communication failure: no valid reply 
+0x0E cur=50 max=100 
+0x10 cur=80 max=100 
+0x12 cur=50 max=100 
+0x13 cur=25619 max=DDC communication failure: no valid reply 
+0x14 ERR: DDC communication failure: no valid reply 
+0x15 ERR: DDC communication failure: no valid reply 
+0x16 cur=28 max=100 
+0x18 cur=28 max=100 
+0x1A cur=28 max=100 
+0x1E cur=0 max=2 
+0x20 cur=0 max=100 
+0x22 cur=1 max=65535 
+0x24 cur=2 max=65535 
+0x26 cur=4 max=65535 
+0x27 cur=7 max=65535 
+0x29 cur=0 max=65535 
+0x30 cur=0 max=100 
+0x31 cur=16 max=65535 
+0x33 cur=0 max=65535 
+0x35 cur=0 max=65535 
+0x3E cur=50 max=100 
+0x51 cur=0 max=65535 
+0x52 cur=0 max=255 
+0x55 cur=0 max=65535 
+0x60 cur=8 max=14 
+0x62 cur=42 max=65535 
+0x68 cur=0 max=5 
+0x69 cur=2160 max=65535 
+0x6C cur=50 max=255 
+0x6E cur=50 max=255 
+0x70 cur=50 max=255 
+0x8D cur=1 max=65535 
+0xA8 cur=0 max=3 
+0xAA cur=1 max=255 
+0xAC cur=62156 max=4 
+0xAE cur=14305 max=0 
+0xB2 cur=1 max=8 
+0xB4 cur=1 max=2 
+0xB6 cur=3 max=5 
+0xC0 cur=454 max=65535 
+0xC6 cur=17868 max=65535 
+0xC8 cur=22021 max=0 
+0xC9 cur=0 max=65535 
+0xCA cur=2 max=2 
+0xD6 cur=1 max=255 
+0xDC cur=0 max=255 
+0xDF cur=513 max=255 
+0xE1 cur=0 max=65535 
+0xE3 cur=0 max=1 
+0xFA cur=0 max=65535 
+0xFD cur=99 max=65535 
+0xFF cur=0 max=65535 

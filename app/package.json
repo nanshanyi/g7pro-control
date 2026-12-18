@@ -1,0 +1,12 @@
+{
+  "name": "g7pro-control",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hisense 27G7S-PRO (G7 Pro) DDC/CI control panel",
+  "scripts": {
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0"
+  }
+}
