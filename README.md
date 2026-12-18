@@ -12,8 +12,8 @@
 | 画质 | 亮度、对比度 | 0x10 / 0x12 |
 | 音量 | 滑杆 + 静音按钮 | 0x62 / 0x8D |
 | 色彩（折叠） | 红 / 绿 / 蓝增益，摘要常显 | 0x16 / 0x18 / 0x1A |
-| 高级（折叠） | 电源模式（0xD6，二次确认后写入）；原始 VCP 入口留空待 capabilities 接入 | 0xD6 |
-| 预设 | 保存 / 应用 / 删除当前配置（亮度、对比度、RGB、音量、静音；不动输入源与电源） | — |
+| 高级（折叠） | 原始 VCP 入口留空，待 capabilities 接入 | — |
+| 预设 | 保存 / 应用 / 删除当前配置（亮度、对比度、RGB、音量、静音；不动输入源） | — |
 
 交互细节：
 
@@ -21,12 +21,14 @@
 - 失焦自动收起；折叠状态记忆；窗口高度随内容自适应。
 - 托盘 / 菜单栏常驻，macOS 为 `Accessory` 策略（不占 Dock），菜单栏图标为模板图（随深浅色反显）。
 - 预设存放在 `~/Library/Application Support/local.lee.g7procontrol/presets.json`（Windows 为应用数据目录）。
+- 面板弹在托盘图标所在的那块屏幕内（按该屏原点与菜单栏/任务栏位置计算，多屏坐标不越界）。
+- 面板刷新节流：窗口获得焦点时 3 秒内不重复探测；有未写完的滑杆值时跳过聚焦刷新；后端对 DDC 读写串行加锁，避免并发请求互相干扰。
 
 ## 实机探测结论
 
 设备：`27G7S-PRO`，Vendor `0x20a3` (HEC) / Model `0x1143`，接 Mac mini 的 USB-C（DP Alt Mode）。
 
-**可读写（9 项）**
+**界面采用的 8 项（可读写）**
 
 | 项 | VCP | 实测值 | 值域 |
 |---|---|---:|---:|
@@ -36,11 +38,12 @@
 | 音量 volume | 0x62 | 42 | 固件报 max=65535，实际按 0–100 |
 | 静音 mute | 0x8D | 1 | 1=静音，2=取消静音 |
 | 输入源 input | 0x60 | 8（USB-C） | max=14，其余口值待测 |
-| 电源模式 standby | 0xD6 | 1 | 0–255 |
+
+> 电源模式 `0xD6` 实测可读（当前 1），但已从程序移除：关屏系统本身就能做，且显示器进入休眠后 DDC 完全无应答、写不回去，唤醒只能靠物理按键，风险大于价值。
 
 **明确不支持**：`0xF4` input-alt、`0xE9` pbp、`0xE8` pbp-input、`0xE7` kvm、`0xF3` asus-kvm（均返回 Unsupported VCP code）。
 
-**全量扫描（0x01–0xFF，只读）**：完整记录见 [`vcp-scan.txt`](vcp-scan.txt)。除上述 9 项外，还读到一批只读设备信息（0xC0 使用时长、0xAE 垂直刷新率、0xB2 子像素结构、0xB6 面板技术、0xAA 屏幕方向、0xDF VCP 版本等），以及疑似可调的 `0x6C/0x6E/0x70`（黑电平 R/G/B，值 50 / max 255）和厂商私有区 `0xE1/0xE3/0xFA/0xFD/0xFF`。这些**均未写入验证**，语义未确认前不在界面里开放。
+**全量扫描（0x01–0xFF，只读）**：完整记录见 [`vcp-scan.txt`](vcp-scan.txt)。除上述各项外，还读到一批只读设备信息（0xC0 使用时长、0xAE 垂直刷新率、0xB2 子像素结构、0xB6 面板技术、0xAA 屏幕方向、0xDF VCP 版本等），以及疑似可调的 `0x6C/0x6E/0x70`（黑电平 R/G/B，值 50 / max 255）和厂商私有区 `0xE1/0xE3/0xFA/0xFD/0xFF`。这些**均未写入验证**，语义未确认前不在界面里开放。
 
 注意：DDC/CI 写入只改显示器设置寄存器，等价于在 OSD 里改参数，不会动供电、背光驱动或固件升级通道。
 
@@ -52,23 +55,29 @@ app/
   src-tauri/src/
     main.rs           托盘、窗口定位、预设存取、Tauri 命令
     ddc.rs            平台适配层（同一套 probe/set 接口）
-      macOS  → 调用 m1ddc 进程（固定 9 项白名单，写后读回）
+      macOS  → 调用 m1ddc 进程（8 项白名单，写后读回；按名称锁定探测到的那台显示器）
       Windows→ Win32 EnumDisplayMonitors + dxva2 (GetVCPFeatureAndVCPFeatureReply / SetVCPFeature)
+               记录探测到的物理显示器，写入只发给同一台
 vendor/m1ddc/         上游 m1ddc v1.3.4 源码（MIT），仅打一处补丁：
                       让 control 参数支持 0xNN 十六进制任意 VCP 码（用于能力探测）
+scripts/build-m1ddc.sh     构建前自动编译 vendor/m1ddc → app/src-tauri/bin/m1ddc，
+                           由 Tauri 打包进 .app/Contents/Resources/bin/m1ddc
 scripts/make-icons.swift   应用图标与 32x32 模板托盘图生成脚本
 ```
+
+macOS 端优先使用应用包内自带的 m1ddc（资源目录 / 可执行文件相对路径 / 开发目录），找不到才回退系统安装的 `/opt/homebrew/bin/m1ddc` 等。DDC 读写统一经全局互斥锁串行执行。
 
 ## 构建 / 运行
 
 **macOS**
 
 ```bash
-brew install m1ddc          # 运行时依赖；把 m1ddc 换成 vendor/m1ddc 编译产物亦可
 cd app
 npm install
-npx tauri build             # 产出 src-tauri/target/release/bundle/macos/G7Pro Control.app
+npx tauri build             # 构建前自动编译 vendor/m1ddc 并打包，产出 .../bundle/macos/G7Pro Control.app
 ```
+
+需要 Xcode Command Line Tools（clang / make）。运行时不再依赖 Homebrew 的 m1ddc。
 
 自检（不开窗口，直接打印探测结果 JSON）：
 
@@ -92,7 +101,7 @@ npx tauri build
 - **未接 capabilities string 读取**：需在 fork 的 m1ddc / Windows 端补 `Get Capabilities String Length` + 分块请求，才能拿到显示器自己声明的 VCP 清单，并据此开放「原始 VCP」写入。
 - **Windows 端未实机运行**（无 Windows 环境），托盘与路径细节待确认。
 - 全局快捷键 / 媒体键（不打开面板调亮度音量）未做，需系统级按键监听权限。
-- 仅单显示器（取第一台物理显示器）；面板宽 360 固定。
+- 面板绑定首次探测到的那台显示器（按名称/描述匹配写入）。支持该台在多屏环境下的定位与切换后重新识别，但面板内暂未提供多显示器选择器；面板宽 360 固定。
 
 ## 许可
 

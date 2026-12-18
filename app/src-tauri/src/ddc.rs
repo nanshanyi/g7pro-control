@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ControlOut {
@@ -47,8 +49,9 @@ impl SetOut {
 
 /// 已确认可由这台 27G7S-PRO 控制的项目（id, 上限）。
 /// 上限来自实测：亮度/对比度/RGB 100，音量按 0–100 显示（固件 max 报 65535），
-/// mute 1=静音 2=取消静音，input 当前已知值 8=USB-C，standby 为 VCP 0xD6 数值。
-pub const SPECS: [(&str, i64); 9] = [
+/// mute 1=静音 2=取消静音，input 当前已知值 8=USB-C。
+/// 电源模式 (0xD6) 已移除：关屏可由系统完成，软件也唤不醒已休眠的显示器，风险大于价值。
+pub const SPECS: [(&str, i64); 8] = [
     ("luminance", 100),
     ("contrast", 100),
     ("red", 100),
@@ -57,26 +60,70 @@ pub const SPECS: [(&str, i64); 9] = [
     ("volume", 100),
     ("mute", 2),
     ("input", 14),
-    ("standby", 255),
 ];
 
 pub fn spec_max(id: &str) -> Option<i64> {
     SPECS.iter().find(|(s, _)| *s == id).map(|(_, m)| *m)
 }
 
+/// 应用资源目录（由 main.rs 启动时设置）；打包的 m1ddc 位于 `<resource_dir>/bin/m1ddc`。
+static RESOURCE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn set_resource_dir(dir: PathBuf) {
+    let _ = RESOURCE_DIR.set(dir);
+}
+
+/// DDC 通道同一时刻只允许一个请求（拖动多条滑杆 / 预设 / 刷新并发时会互相干扰）。
+static DDC_LOCK: Mutex<()> = Mutex::new(());
+
 #[cfg(target_os = "macos")]
 mod imp {
     use super::*;
+    use std::path::Path;
 
-    const CANDIDATES: [&str; 3] = [
+    /// 探测时选中的显示器（m1ddc 序号, 名称）。写入时按名称重新定位同一台；
+    /// 找不到就报错，绝不退回到其它显示器。
+    static TARGET: Mutex<Option<(u32, String)>> = Mutex::new(None);
+
+    const SYSTEM_PATHS: [&str; 3] = [
         "/opt/homebrew/bin/m1ddc",
         "/usr/local/bin/m1ddc",
         "/usr/bin/m1ddc",
     ];
 
     fn bin() -> Option<String> {
-        for p in CANDIDATES {
-            if std::path::Path::new(p).exists() {
+        if let Ok(p) = std::env::var("G7PRO_M1DDC") {
+            if Path::new(&p).is_file() {
+                return Some(p);
+            }
+        }
+        // 1) 打包资源：<Resources>/bin/m1ddc
+        if let Some(dir) = super::RESOURCE_DIR.get() {
+            let p = dir.join("bin").join("m1ddc");
+            if p.is_file() {
+                return Some(p.to_string_lossy().into_owned());
+            }
+        }
+        // 2) 从可执行文件位置推：.app/Contents/MacOS/x → ../Resources/bin/m1ddc
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(p) = exe
+                .parent()
+                .and_then(|macos| macos.parent())
+                .map(|contents| contents.join("Resources").join("bin").join("m1ddc"))
+            {
+                if p.is_file() {
+                    return Some(p.to_string_lossy().into_owned());
+                }
+            }
+        }
+        // 3) 开发目录：src-tauri/bin/m1ddc（scripts/build-m1ddc.sh 生成）
+        let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("bin").join("m1ddc");
+        if dev.is_file() {
+            return Some(dev.to_string_lossy().into_owned());
+        }
+        // 4) 系统安装的 m1ddc 兜底
+        for p in SYSTEM_PATHS {
+            if Path::new(p).is_file() {
                 return Some(p.to_string());
             }
         }
@@ -107,48 +154,90 @@ mod imp {
         None
     }
 
-    fn sel() -> Vec<String> {
-        vec!["display".to_string(), "1".to_string()]
-    }
-
-    fn get_control(bin: &str, id: &str) -> Option<i64> {
-        let mut args = sel();
-        args.push("get".to_string());
-        args.push(id.to_string());
-        let (code, out, _err) = run(bin, &args);
-        if code != 0 {
+    /// 解析 `m1ddc display list` 的一行，形如 `[1] 27G7S-PRO (UUID…)`。
+    fn parse_display_line(raw: &str) -> Option<(u32, String)> {
+        let s = raw.trim();
+        if !s.starts_with('[') {
             return None;
         }
-        parse_int(&out)
-    }
-
-    fn parse_display(raw: &str) -> String {
-        // 形如 "[1] 27G7S-PRO (F32A0E26-...)" 或 "[1] (EDID not readable: ...)"
-        let after = match raw.find(']') {
-            Some(i) => raw[i + 1..].trim(),
-            None => raw.trim(),
-        };
-        let name = after.split(" (").next().unwrap_or(after).trim();
-        if name.is_empty() {
-            "外接显示器".to_string()
+        let end = s.find(']')?;
+        let idx: u32 = s[1..end].trim().parse().ok()?;
+        let rest = s[end + 1..].trim();
+        let name = rest.split(" (").next().unwrap_or(rest).trim();
+        let name = if name.is_empty() || name.starts_with("(EDID") || name.contains("not readable") {
+            format!("显示器 {}", idx)
         } else {
             name.to_string()
+        };
+        Some((idx, name))
+    }
+
+    fn list_displays(bin: &str) -> Vec<(u32, String)> {
+        let (code, out, _err) = run(bin, &["display".into(), "list".into()]);
+        if code != 0 {
+            return Vec::new();
         }
+        out.lines().filter_map(parse_display_line).collect()
+    }
+
+    /// 优先沿用上次目标；否则选第一台 EDID 名称可读的，再退到第一台。
+    fn select_display(disps: &[(u32, String)]) -> Option<(u32, String)> {
+        let stored = TARGET.lock().map(|g| g.clone()).unwrap_or(None);
+        if let Some((_, ref name)) = stored {
+            if let Some(d) = disps.iter().find(|(_, n)| n == name) {
+                return Some(d.clone());
+            }
+        }
+        disps
+            .iter()
+            .find(|(_, n)| !n.starts_with("显示器 "))
+            .or_else(|| disps.first())
+            .cloned()
+    }
+
+    fn get_control(bin: &str, display: u32, id: &str) -> Option<i64> {
+        let args = vec![
+            "display".to_string(),
+            display.to_string(),
+            "get".to_string(),
+            id.to_string(),
+        ];
+        // 唤醒瞬间链路会短暂丢应答（实测唤醒 1–2 秒内约 1/5 次 “no valid reply”）：
+        // 明确“不支持”才立即放弃，其余最多再试 2 次；正常状态下一次即成功。
+        for attempt in 0..3 {
+            let (code, out, err) = run(bin, &args);
+            if code == 0 {
+                if let Some(v) = parse_int(&out) {
+                    return Some(v);
+                }
+            } else {
+                let msg = format!("{} {}", out, err).to_lowercase();
+                if msg.contains("support") {
+                    return None;
+                }
+            }
+            if attempt < 2 {
+                std::thread::sleep(std::time::Duration::from_millis(if attempt == 0 { 120 } else { 350 }));
+            }
+        }
+        None
     }
 
     pub fn probe() -> ProbeOut {
         let Some(bin) = bin() else {
-            return ProbeOut::err("未找到 m1ddc（可 brew install m1ddc）");
+            return ProbeOut::err("未找到 m1ddc（应随应用一起打包；开发环境可 brew install m1ddc）");
         };
-        let (code, out, _err) = run(&bin, &["display".into(), "list".into()]);
-        if code != 0 || out.is_empty() {
+        let disps = list_displays(&bin);
+        let Some((idx, name)) = select_display(&disps) else {
             return ProbeOut::err("未发现外接显示器：请确认显示器已开机，并处于 USB-C 输入");
+        };
+        if let Ok(mut g) = TARGET.lock() {
+            *g = Some((idx, name.clone()));
         }
-        let display = parse_display(out.lines().next().unwrap_or(""));
 
         let mut controls = BTreeMap::new();
         for (id, defmax) in SPECS {
-            let Some(v) = get_control(&bin, id) else {
+            let Some(v) = get_control(&bin, idx, id) else {
                 continue;
             };
             let max = defmax.max(1);
@@ -165,7 +254,7 @@ mod imp {
         };
         ProbeOut {
             ok: true,
-            display,
+            display: name,
             error: String::new(),
             input_label,
             controls,
@@ -179,11 +268,23 @@ mod imp {
         let Some(bin) = bin() else {
             return SetOut::fail("未找到 m1ddc");
         };
+        let stored = TARGET.lock().map(|g| g.clone()).unwrap_or(None);
+        let Some((_, target_name)) = stored else {
+            return SetOut::fail("尚未探测到目标显示器，请先刷新");
+        };
+        // 每次调用都重新列举，按名称定位到同一台显示器（序号可能随枚举变化）
+        let disps = list_displays(&bin);
+        let Some((idx, _)) = disps.iter().find(|(_, n)| *n == target_name).cloned() else {
+            return SetOut::fail(format!("目标显示器「{}」未连接，已取消写入", target_name));
+        };
         let val = value.clamp(0, max);
-        let mut args = sel();
-        args.push("set".to_string());
-        args.push(id.to_string());
-        args.push(val.to_string());
+        let args = vec![
+            "display".to_string(),
+            idx.to_string(),
+            "set".to_string(),
+            id.to_string(),
+            val.to_string(),
+        ];
         let (code, out, err) = run(&bin, &args);
         if code != 0 {
             let msg = if !err.is_empty() {
@@ -196,7 +297,7 @@ mod imp {
             return SetOut::fail(msg);
         }
         // 读回真实值
-        let rb = get_control(&bin, id).unwrap_or(val);
+        let rb = get_control(&bin, idx, id).unwrap_or(val);
         SetOut {
             ok: true,
             value: rb,
@@ -209,7 +310,7 @@ mod imp {
 mod imp {
     use super::*;
 
-    const VCP: [(&str, u8); 9] = [
+    const VCP: [(&str, u8); 8] = [
         ("luminance", 0x10),
         ("contrast", 0x12),
         ("red", 0x16),
@@ -218,8 +319,10 @@ mod imp {
         ("volume", 0x62),
         ("mute", 0x8D),
         ("input", 0x60),
-        ("standby", 0xD6),
     ];
+
+    /// 探测时选中的物理显示器（描述, 枚举序号）。写入只针对同一台。
+    static TARGET: Mutex<Option<(String, usize)>> = Mutex::new(None);
 
     type Hmonitor = isize;
     type Hdc = isize;
@@ -341,8 +444,8 @@ mod imp {
         if mons.is_empty() {
             return ProbeOut::err("未发现显示器：请确认显示器已开机，并以 HDMI / DP 直连显卡");
         }
-        let mut found: Option<(String, BTreeMap<String, ControlOut>)> = None;
-        for m in &mons {
+        let mut found: Option<(usize, String, BTreeMap<String, ControlOut>)> = None;
+        for (i, m) in mons.iter().enumerate() {
             if get_vcp(m.h, 0x10).is_none() {
                 continue;
             }
@@ -361,13 +464,16 @@ mod imp {
                 );
             }
             if !controls.is_empty() {
-                found = Some((desc_of(m), controls));
+                found = Some((i, desc_of(m), controls));
                 break;
             }
         }
         destroy_all(&mons);
         match found {
-            Some((name, controls)) => {
+            Some((ord, name, controls)) => {
+                if let Ok(mut g) = TARGET.lock() {
+                    *g = Some((name.clone(), ord));
+                }
                 let input_label = match controls.get("input").map(|c| c.value) {
                     Some(8) => "USB-C".to_string(),
                     Some(v) => format!("输入码 {}", v),
@@ -392,22 +498,40 @@ mod imp {
         let Some(code) = VCP.iter().find(|(i, _)| *i == id).map(|(_, c)| *c) else {
             return SetOut::fail(format!("不支持的控件：{}", id));
         };
+        let stored = TARGET.lock().map(|g| g.clone()).unwrap_or(None);
+        let Some((target_name, ord)) = stored else {
+            return SetOut::fail("尚未探测到目标显示器，请先刷新");
+        };
         let val = value.clamp(0, spec_max) as u32;
         let mons = monitors();
-        for m in &mons {
-            let ok = unsafe { SetVCPFeature(m.h, code, val) };
-            if ok != 0 {
-                let rb = get_vcp(m.h, code).map(|(cur, _)| cur).unwrap_or(val as i64);
-                destroy_all(&mons);
-                return SetOut {
-                    ok: true,
-                    value: rb,
-                    error: String::new(),
-                };
-            }
-        }
+        // 按探测时的描述定位同一台；同名多台时优先用原枚举序号
+        let matches: Vec<usize> = mons
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| desc_of(m) == target_name)
+            .map(|(i, _)| i)
+            .collect();
+        let pick = if matches.contains(&ord) {
+            Some(ord)
+        } else {
+            matches.first().cloned()
+        };
+        let Some(i) = pick else {
+            destroy_all(&mons);
+            return SetOut::fail(format!("目标显示器「{}」未连接，已取消写入", target_name));
+        };
+        let ok = unsafe { SetVCPFeature(mons[i].h, code, val) };
+        let rb = get_vcp(mons[i].h, code).map(|(cur, _)| cur).unwrap_or(val as i64);
         destroy_all(&mons);
-        SetOut::fail("写入失败：未找到可应答的显示器")
+        if ok != 0 {
+            SetOut {
+                ok: true,
+                value: rb,
+                error: String::new(),
+            }
+        } else {
+            SetOut::fail(format!("写入目标显示器「{}」失败", target_name))
+        }
     }
 }
 
@@ -424,10 +548,13 @@ mod imp {
     }
 }
 
+/// 所有 DDC 读写的统一入口：串行执行，避免 m1ddc 并发进程 / I2C 通道互相干扰。
 pub fn probe() -> ProbeOut {
+    let _g = DDC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     imp::probe()
 }
 
 pub fn set(id: &str, value: i64) -> SetOut {
+    let _g = DDC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     imp::set(id, value)
 }

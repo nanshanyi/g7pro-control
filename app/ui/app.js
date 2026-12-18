@@ -88,7 +88,10 @@
       val.textContent = String(v);
       applyFill(range, v, c.max);
       clearTimeout(timers[id]);
-      timers[id] = setTimeout(() => writeControl(id, v, range, val), 250);
+      timers[id] = setTimeout(() => {
+        timers[id] = null;
+        writeControl(id, v, range, val);
+      }, 250);
     });
     return row;
   }
@@ -208,44 +211,6 @@
     }
     $("disc-color").classList.toggle("hidden", have === 0);
     updateSummaries();
-  }
-
-  /* ---------- advanced ---------- */
-
-  let standbyArm = null;
-  function bindStandby() {
-    const btn = $("standbyApply");
-    btn.addEventListener("click", async () => {
-      if (!S.controls.standby) return;
-      const raw = $("standbyInput").value.trim();
-      const v = Number(raw);
-      if (!/^\d+$/.test(raw) || !Number.isInteger(v) || v < 0 || v > 255) {
-        toast("电源模式需为 0–255 的整数", true);
-        return;
-      }
-      if (!standbyArm) {
-        btn.classList.add("arm");
-        btn.textContent = "再点一次确认";
-        standbyArm = setTimeout(() => {
-          standbyArm = null;
-          btn.classList.remove("arm");
-          btn.textContent = "应用";
-        }, 3000);
-        return;
-      }
-      clearTimeout(standbyArm);
-      standbyArm = null;
-      btn.classList.remove("arm");
-      btn.textContent = "应用";
-      const r = await call({ id: "standby", value: v });
-      if (r && r.ok) {
-        S.controls.standby.value = r.value;
-        $("standbyInput").value = String(r.value);
-        toast("电源模式已写入 " + r.value);
-      } else {
-        toast((r && r.error) || "写入电源模式失败", true);
-      }
-    });
   }
 
   /* ---------- presets ---------- */
@@ -381,19 +346,19 @@
     }
     renderColor();
 
-    const st = S.controls.standby;
-    $("standbyRow").classList.toggle("hidden", !st);
-    if (st) {
-      const inp = $("standbyInput");
-      if (document.activeElement !== inp) inp.value = String(st.value);
-    }
-
     applyDiscUI();
     renderPresets();
     updateSummaries();
   }
 
   let busy = false;
+  let lastRefresh = 0;
+  const REFRESH_MIN_MS = 3000;
+
+  function hasPendingWrites() {
+    return Object.values(timers).some((t) => t);
+  }
+
   async function refresh(showSpinner) {
     if (busy) return;
     busy = true;
@@ -405,14 +370,22 @@
     } catch (e) {
       p = { ok: false, error: String(e) };
     }
+    busy = false;
+    lastRefresh = Date.now();
     S.ok = !!(p && p.ok);
     S.display = (p && p.display) || "";
     S.error = (p && p.error) || "";
     S.input_label = (p && p.input_label) || "";
     S.controls = (p && p.controls) || {};
-    busy = false;
     btn.classList.remove("spin");
     render();
+  }
+
+  // 窗口每次获得焦点只做节流刷新：3 秒内不重复探测；有未落盘的滑杆写入时跳过
+  function refreshIfStale() {
+    if (busy || hasPendingWrites()) return;
+    if (Date.now() - lastRefresh < REFRESH_MIN_MS) return;
+    refresh(false);
   }
 
   function bindDisc() {
@@ -443,7 +416,6 @@
 
   async function init() {
     bindDisc();
-    bindStandby();
     bindResize();
 
     $("refreshBtn").addEventListener("click", () => refresh(true));
@@ -458,7 +430,7 @@
 
     await refresh(true);
 
-    window.addEventListener("focus", () => refresh(false));
+    window.addEventListener("focus", refreshIfStale);
   }
 
   document.addEventListener("DOMContentLoaded", init);

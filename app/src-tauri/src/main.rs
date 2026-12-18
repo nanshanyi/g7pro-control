@@ -145,24 +145,50 @@ fn toggle_panel(app: &AppHandle, pos: PhysicalPosition<f64>) {
         .unwrap_or(tauri::PhysicalSize::new(360, 520));
     let w = size.width as f64;
     let h = size.height as f64;
-    let scale = win.scale_factor().unwrap_or(1.0);
+
+    // 按托盘点击位置找到所在显示器，面板弹在该显示器范围内（多屏时不能只按宽高钳制）
+    let bounds = app
+        .available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|m| {
+            let p = m.position();
+            let s = m.size();
+            pos.x >= p.x as f64
+                && pos.x < (p.x as f64 + s.width as f64)
+                && pos.y >= p.y as f64
+                && pos.y < (p.y as f64 + s.height as f64)
+        })
+        .map(|m| (*m.position(), *m.size(), m.scale_factor()))
+        .or_else(|| {
+            app.primary_monitor()
+                .ok()
+                .flatten()
+                .map(|m| (*m.position(), *m.size(), m.scale_factor()))
+        });
+
+    let margin = 6.0;
     let mut x = pos.x - w / 2.0;
+    // macOS 面板顶边贴着该屏菜单栏下沿；Windows 弹在托盘上方
     let mut y = if cfg!(target_os = "windows") {
         pos.y - h - 10.0
     } else {
-        28.0 * scale
+        pos.y
     };
-    let mon = win
-        .current_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| win.primary_monitor().ok().flatten());
-    if let Some(mon) = mon {
-        let ms = mon.size();
+    if let Some((mp, ms, scale)) = bounds {
+        let mx = mp.x as f64;
+        let my = mp.y as f64;
         let mw = ms.width as f64;
         let mh = ms.height as f64;
-        x = x.clamp(6.0, (mw - w - 6.0).max(6.0));
-        y = y.clamp(6.0, (mh - h - 6.0).max(6.0));
+        if !cfg!(target_os = "windows") {
+            y = my + 28.0 * scale;
+        }
+        let min_x = mx + margin;
+        let max_x = (mx + mw - w - margin).max(min_x);
+        let min_y = my + margin;
+        let max_y = (my + mh - h - margin).max(min_y);
+        x = x.clamp(min_x, max_x);
+        y = y.clamp(min_y, max_y);
     }
     let _ = win.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
     SHOWN_AT_MS.store(now_ms(), Ordering::Relaxed);
@@ -195,6 +221,11 @@ fn main() {
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+            // 打包的 m1ddc 位于资源目录 bin/m1ddc，优先于系统安装版本
+            if let Ok(dir) = app.path().resource_dir() {
+                ddc::set_resource_dir(dir);
+            }
 
             let quit = MenuItem::with_id(app, "quit", "退出 G7Pro 控制", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&quit])?;

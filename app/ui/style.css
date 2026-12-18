@@ -225,30 +225,6 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb { box-shadow: 0 0
 
 .hint { font-size: 11px; color: var(--muted-fg); margin-top: 4px; line-height: 1.5; }
 
-/* advanced */
-.adv-row { display: flex; align-items: center; gap: 8px; height: 28px; margin-bottom: 8px; }
-.adv-label { font-size: 12px; flex: 1; }
-.mono-muted { color: var(--muted-fg); font-variant-numeric: tabular-nums; }
-.num-input {
-  width: 56px; height: 24px;
-  border-radius: 6px; border: 0.5px solid var(--border);
-  background: transparent; color: var(--fg);
-  font-family: inherit; font-size: 12px; text-align: center;
-  font-variant-numeric: tabular-nums;
-  -webkit-user-select: text; user-select: text;
-  outline: none;
-}
-.num-input:focus { border-color: var(--accent); }
-.btn-sm {
-  font-family: inherit; font-size: 12px;
-  height: 24px; padding: 0 10px;
-  border-radius: 6px; border: 0.5px solid var(--border);
-  background: transparent; color: var(--fg);
-  cursor: pointer; white-space: nowrap;
-}
-.btn-sm:hover { border-color: var(--accent); color: var(--accent); }
-.btn-sm.arm { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
-
 /* footer / presets */
 .footer {
   display: flex; align-items: center; gap: 6px;

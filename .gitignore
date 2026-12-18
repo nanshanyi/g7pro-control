@@ -14,3 +14,8 @@
 
 # 早期 SwiftUI 方向的未完成草图（已弃用，仅本地保留）
 /Sources/
+
+# 由 scripts/build-m1ddc.sh 生成的打包用二进制
+/app/src-tauri/bin/
+/vendor/m1ddc/.objects/
+/vendor/m1ddc/library/
