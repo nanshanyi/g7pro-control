@@ -32,7 +32,7 @@
     '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>';
 
   let S = { ok: false, display: "", error: "", input_label: "", controls: {}, status: {} };
-  let openDisc = { color: false, status: false };
+  let openDisc = { color: false, status: false, app: false };
   try {
     const saved = JSON.parse(localStorage.getItem("hisense.openDisc") || "null");
     if (saved && typeof saved === "object") openDisc = Object.assign(openDisc, saved);
@@ -369,7 +369,7 @@
   }
 
   function applyDiscUI() {
-    for (const k of ["color", "status"]) {
+    for (const k of ["color", "status", "app"]) {
       const sec = $("disc-" + k);
       if (sec) sec.classList.toggle("open", !!openDisc[k]);
     }
@@ -571,6 +571,7 @@
     button.addEventListener("click", checkUpdates);
     try {
       currentVersion = await invoke("app_version");
+      $("sumApp").textContent = currentVersion ? "v" + currentVersion : "";
     } catch (error) {}
     window.setInterval(() => checkUpdates(), interval);
     window.addEventListener("focus", () => {

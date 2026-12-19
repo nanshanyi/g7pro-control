@@ -47,7 +47,7 @@ async function panel(status, options = {}) {
   let probe = options.initialProbe || { ok: true, display: "27G7S-PRO", controls: options.controls || {}, status };
   const intervals = [];
   const windowListeners = {};
-  const disclosures = ["color", "status"].map((key) => {
+  const disclosures = ["color", "status", "app"].map((key) => {
     const button = new Element();
     button.dataset.disc = key;
     return button;
@@ -374,6 +374,10 @@ test("keeps daily controls on the home panel and contrast in the color disclosur
   p.disclosures[0].listeners.click();
   assert.equal(p.disclosures[0].attributes["aria-expanded"], "true");
   assert.equal(p.elements["disc-color"].classList.contains("open"), true);
+  assert.equal(p.disclosures[2].attributes["aria-expanded"], "false");
+  p.disclosures[2].listeners.click();
+  assert.equal(p.disclosures[2].attributes["aria-expanded"], "true");
+  assert.equal(p.elements["disc-app"].classList.contains("open"), true);
 });
 
 test("switches each input with one click and keeps the current input disabled", async () => {
