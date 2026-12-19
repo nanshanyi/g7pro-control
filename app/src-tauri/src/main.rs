@@ -13,7 +13,10 @@ use tauri::{
 mod ddc;
 
 /// 托盘图标：32x32 黑色 alpha 模板图（RGBA，由 scripts/make-icons.swift 生成）
+#[cfg(target_os = "macos")]
 const TRAY_RGBA: &[u8] = include_bytes!("../icons/tray.rgba");
+#[cfg(not(target_os = "macos"))]
+const TRAY_RGBA: &[u8] = include_bytes!("../icons/tray-win.rgba");
 
 static PANEL_GENERATION: AtomicU64 = AtomicU64::new(0);
 static TRAY_MOUSE_DOWN: AtomicBool = AtomicBool::new(false);
@@ -250,14 +253,24 @@ fn main() {
                 ddc::set_resource_dir(dir);
             }
 
-            let quit = MenuItem::with_id(app, "quit", "退出 Hisense Monitor Control", true, None::<&str>)?;
+            let quit = MenuItem::with_id(
+                app,
+                "quit",
+                "退出 Hisense Monitor Control",
+                true,
+                None::<&str>,
+            )?;
             let menu = Menu::with_items(app, &[&quit])?;
 
             let tray_icon = tauri::image::Image::new_owned(TRAY_RGBA.to_vec(), 32, 32);
 
-            TrayIconBuilder::with_id("tray")
-                .icon_templated(tray_icon)
-                .tooltip("Hisense Monitor Control")
+            let tray = TrayIconBuilder::with_id("tray");
+            #[cfg(target_os = "macos")]
+            let tray = tray.icon_templated(tray_icon);
+            #[cfg(not(target_os = "macos"))]
+            let tray = tray.icon(tray_icon);
+
+            tray.tooltip("Hisense Monitor Control")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| {
