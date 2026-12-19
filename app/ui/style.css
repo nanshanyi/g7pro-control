@@ -60,13 +60,14 @@ button:focus-visible, summary:focus-visible, select:focus-visible {
   width: 360px;
   max-height: var(--panel-max-height, 680px);
   overflow: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   background: linear-gradient(145deg, var(--glass-glint), transparent 48%), var(--bg);
   border: 0.5px solid var(--border);
   border-radius: 18px;
   box-shadow: inset 0 1px 0 var(--glass-rim), inset 0 -1px 0 rgba(255, 255, 255, 0.05);
   position: relative;
 }
+.panel::-webkit-scrollbar { display: none; }
 /* Windows Acrylic owns the backdrop and its outer shape; do not cover it with a second panel. */
 html[data-platform="windows"] .panel {
   background: transparent;

@@ -11,6 +11,8 @@ use tauri::{
 };
 
 mod ddc;
+#[cfg(target_os = "windows")]
+mod windows_frame;
 
 /// 托盘图标：32x32 黑色 alpha 模板图（RGBA，由 scripts/make-icons.swift 生成）
 #[cfg(target_os = "macos")]
@@ -385,6 +387,14 @@ fn main() {
                 .build(app)?;
 
             if let Some(win) = app.get_webview_window("main") {
+                #[cfg(target_os = "windows")]
+                if let Ok(hwnd) = win.hwnd() {
+                    if let Err(error) =
+                        windows_frame::configure(windows::Win32::Foundation::HWND(hwnd.0))
+                    {
+                        eprintln!("Windows native rounded corners unavailable: {error}");
+                    }
+                }
                 let w = win.clone();
                 win.on_window_event(move |event| match event {
                     tauri::WindowEvent::Focused(true) => {

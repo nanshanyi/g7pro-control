@@ -45,3 +45,17 @@ DP    = 7 (PC on DP input: GetVCP 0x60 ret=True cur=7 max=14, luminance 0x10=72)
 PC SetVCPFeature(0x60, 8) -> ret=True, monitor switched to USB-C; afterwards PC GetVCP failed 0xC0262589 (inactive input DDC unreachable)
 0x60 write 4 from Mac: ACKed but readback stayed 8 (rejected/no effect)
 HDMI1 / HDMI2: unknown
+
+== standard color restore verification 2026-12-19 (macOS) ==
+Starting OSD standard: 0x14=5, RGB=28/28/28.
+Set 0x14=5 -> readback=5, RGB=50/50/42 (warm).
+Rechecked 0x14 values 0-12 from a warm baseline: only 5/8/11/12 accepted;
+none selected OSD standard. Writing RGB=28/28/28 while 0x14=5 was ignored.
+Before approved color-default test: brightness=80, contrast=50, 0x14=5, RGB=50/50/42.
+Set 0x08=1 (Restore Factory Color Defaults) -> initial read had no valid reply.
+After waiting for recovery: brightness=100, contrast=50, 0x14=5, RGB=28/28/28.
+Set brightness=80 -> readback=80; contrast=50, 0x14=5, RGB=28/28/28 unchanged.
+User confirmed OSD color temperature is standard.
+This command resets color settings and can change brightness/contrast; preserve them
+before use, wait for DDC recovery, verify the result, then restore brightness/contrast.
+Windows execution and menu integration are not yet verified.
