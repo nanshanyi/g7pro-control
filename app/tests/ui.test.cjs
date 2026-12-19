@@ -69,7 +69,7 @@ async function panel(status, options = {}) {
   const window = {
     __TAURI__: { core: { invoke: async (name, args) =>
       name === "platform" ? options.platform || "macos"
-        : name === "app_version" ? options.version || "0.2.2"
+        : name === "app_version" ? options.version || "0.2.3"
         : name === "check_update" ? options.checkUpdate ? options.checkUpdate() : { version: null, release_available: true }
         : name === "download_update" ? options.downloadUpdate && options.downloadUpdate(args)
         : name === "install_update" ? options.installUpdate && options.installUpdate(args)

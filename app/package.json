@@ -1,6 +1,6 @@
 {
   "name": "hisense-monitor-control",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "description": "Hisense monitor (27G7S-PRO / G7 Pro calibrated) DDC/CI control panel",
   "scripts": {
