@@ -473,3 +473,87 @@ test("uses Hisense mute values for both toggle directions and their feedback", a
   assert.equal(p.text("toast"), "已取消静音");
   assert.equal(slider.value, "42");
 });
+
+test("maps the K slider to custom RGB gains and switches from presets automatically", async () => {
+  const writes = [];
+  const p = await panel({}, {
+    controls: {
+      color_temp: { value: 12, max: 12 },
+      red: { value: 28, max: 100 },
+      green: { value: 28, max: 100 },
+      blue: { value: 28, max: 100 },
+    },
+    setValue: async (args) => { writes.push({ id: args.id, value: args.value }); return { ok: true, value: args.value }; },
+  });
+  const slider = p.elements.kelvinSlider;
+  assert.equal(slider.disabled, false);
+  assert.equal(slider.value, "6500");
+  assert.equal(p.text("kelvinVal"), "6500K");
+  slider.value = "5000";
+  slider.listeners.input();
+  assert.equal(p.text("kelvinVal"), "5000K");
+  await new Promise((resolve) => setTimeout(resolve, 320));
+  assert.deepEqual(writes, [{ id: "red", value: 37 }, { id: "green", value: 30 }, { id: "blue", value: 30 }]);
+  assert.equal(p.text("kelvinVal"), "5000K");
+
+  const presetWrites = [];
+  const preset = await panel({}, {
+    controls: {
+      color_temp: { value: 5, max: 12 },
+      red: { value: 71, max: 100 },
+      green: { value: 72, max: 100 },
+      blue: { value: 60, max: 100 },
+    },
+    setValue: async (args) => { presetWrites.push({ id: args.id, value: args.value }); return { ok: true, value: args.value }; },
+  });
+  assert.equal(preset.elements.kelvinSlider.disabled, false);
+  assert.equal(preset.elements.kelvinSlider.value, "6500");
+  assert.equal(preset.text("kelvinVal"), "6500K");
+  preset.elements.kelvinSlider.value = "5000";
+  preset.elements.kelvinSlider.listeners.input();
+  await new Promise((resolve) => setTimeout(resolve, 320));
+  assert.deepEqual(presetWrites, [
+    { id: "color_temp", value: 12 },
+    { id: "red", value: 37 },
+    { id: "green", value: 30 },
+    { id: "blue", value: 30 },
+  ]);
+  assert.equal(preset.text("kelvinVal"), "5000K");
+
+  const cold = await panel({}, {
+    controls: {
+      color_temp: { value: 8, max: 12 },
+      red: { value: 47, max: 100 },
+      green: { value: 50, max: 100 },
+      blue: { value: 47, max: 100 },
+    },
+  });
+  assert.equal(cold.elements.kelvinSlider.value, "9300");
+  assert.equal(cold.text("kelvinVal"), "9300K");
+});
+
+test("recognizes standard color temp even when RGB gains read back differently", async () => {
+  for (const rgb of [[28, 28, 28], [71, 72, 60]]) {
+    const p = await panel({}, {
+      controls: {
+        color_temp: { value: 5, max: 12 },
+        red: { value: rgb[0], max: 100 },
+        green: { value: rgb[1], max: 100 },
+        blue: { value: rgb[2], max: 100 },
+      },
+    });
+    assert.equal(p.text("sumColor"), "标准");
+    const select = p.elements.colorTempSelect;
+    assert.equal(select.children[0].textContent, "标准（OSD）");
+    assert.equal(select.value, "");
+  }
+  const warm = await panel({}, {
+    controls: {
+      color_temp: { value: 5, max: 12 },
+      red: { value: 50, max: 100 },
+      green: { value: 50, max: 100 },
+      blue: { value: 42, max: 100 },
+    },
+  });
+  assert.equal(warm.text("sumColor"), "暖色");
+});

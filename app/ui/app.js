@@ -190,6 +190,7 @@
     sum.textContent = [contrastTxt, ctLabel].filter(Boolean).join(" · ");
     const mb = $("muteBtn");
     if (mb) syncMuteButton(mb);
+    syncKelvin();
   }
 
   /* ---------- source ---------- */
@@ -259,9 +260,10 @@
     if (!ct) return { label: "", standard: false };
     const rgb = r && g && b ? [r.value, g.value, b.value] : null;
     if (ct.value === 5) {
-      if (rgb && rgb[0] === 28 && rgb[1] === 28 && rgb[2] === 28) return { label: "标准", standard: true };
+      // 暖色固定为 50/50/42；标准档的 RGB 回读不是固定值（实测见过 28/28/28 和 71/72/60），
+      // 只要不是暖色那组就按标准处理。
       if (rgb && rgb[0] === 50 && rgb[1] === 50 && rgb[2] === 42) return { label: "暖色", standard: false };
-      return { label: "预设 5", standard: false };
+      return { label: "标准", standard: true };
     }
     if (ct.value === 8 || ct.value === 11) return { label: "冷色", standard: false };
     if (ct.value === 12) return { label: "自定义", standard: false };
@@ -307,6 +309,171 @@
     await refresh(true);
   }
 
+  // 色温 K ↔ 自定义档 RGB 增益映射：6500K 对应基准 30/30/30。
+  // 用黑体辐射近似的 R/G、B/G 比例相对 6500K 缩放；实测固件把 RGB 增益
+  // 下限钳在 30（写 25 读回 30），因此各通道都夹在 30–100。
+  const KELVIN_MIN = 3000;
+  const KELVIN_MAX = 10000;
+  const KELVIN_STEP = 100;
+  const KELVIN_NEUTRAL = 6500;
+  const KELVIN_BASE_GAIN = 30;
+  const KELVIN_MIN_GAIN = 30;
+  const KELVIN_STRENGTH = 2;
+
+  function blackbodyRgb(k) {
+    const t = k / 100;
+    let r;
+    let g;
+    let b;
+    if (t <= 66) {
+      r = 255;
+      g = 99.4708025861 * Math.log(t) - 161.1195681661;
+      b = t <= 19 ? 0 : 138.5177312231 * Math.log(t - 10) - 305.0447927307;
+    } else {
+      r = 329.698727446 * Math.pow(t - 60, -0.1332047592);
+      g = 288.1221695283 * Math.pow(t - 60, -0.0755148492);
+      b = 255;
+    }
+    const clamp = (x) => Math.max(0, Math.min(255, x));
+    return [clamp(r), clamp(g), clamp(b)];
+  }
+
+  function kelvinToGains(k) {
+    const [r, g, b] = blackbodyRgb(k);
+    const [nr, ng, nb] = blackbodyRgb(KELVIN_NEUTRAL);
+    const clampGain = (x) => Math.max(KELVIN_MIN_GAIN, Math.min(100, Math.round(x)));
+    const ratioR = (r / g) / (nr / ng);
+    const ratioB = (b / g) / (nb / ng);
+    return [
+      clampGain(KELVIN_BASE_GAIN * Math.pow(ratioR, KELVIN_STRENGTH)),
+      KELVIN_BASE_GAIN,
+      clampGain(KELVIN_BASE_GAIN * Math.pow(ratioB, KELVIN_STRENGTH)),
+    ];
+  }
+
+  function gainsToKelvin(r, g, b) {
+    let best = KELVIN_NEUTRAL;
+    let bestD = Infinity;
+    const span = Math.max(KELVIN_NEUTRAL - KELVIN_MIN, KELVIN_MAX - KELVIN_NEUTRAL);
+    for (let d = 0; d <= span; d += KELVIN_STEP) {
+      const ks = d === 0 ? [KELVIN_NEUTRAL] : [KELVIN_NEUTRAL - d, KELVIN_NEUTRAL + d];
+      for (const k of ks) {
+        if (k < KELVIN_MIN || k > KELVIN_MAX) continue;
+        const [R, G, B] = kelvinToGains(k);
+        const dist = (R - r) ** 2 + (G - g) ** 2 + (B - b) ** 2;
+        if (dist < bestD) {
+          bestD = dist;
+          best = k;
+        }
+      }
+    }
+    return best;
+  }
+
+  // 预设色温档（OSD 切换后）显示的约定 K 值：仅作展示，不是实测值。
+  const KELVIN_PRESET = { standard: 6500, warm: 5000, cool: 9300 };
+
+  function presetKelvin() {
+    const ct = S.controls.color_temp;
+    if (!ct || ct.value === 12) return null;
+    const state = colorTempState();
+    if (state.standard) return KELVIN_PRESET.standard;
+    if (state.label === "暖色") return KELVIN_PRESET.warm;
+    if (state.label === "冷色") return KELVIN_PRESET.cool;
+    return null;
+  }
+
+  function applyKelvinFill(range, k) {
+    const p = pct(k - KELVIN_MIN, KELVIN_MAX - KELVIN_MIN);
+    range.style.setProperty("--p", p.toFixed(1) + "%");
+  }
+
+  let kelvinDragging = false;
+  let kelvinTimer = null;
+  let kelvinBusy = false;
+  let kelvinPending = null;
+  let kelvinLast = null;
+
+  function syncKelvin() {
+    const row = $("kelvinRow");
+    const range = $("kelvinSlider");
+    const val = $("kelvinVal");
+    const r = S.controls.red;
+    const g = S.controls.green;
+    const b = S.controls.blue;
+    if (!row || !range || !val) return;
+    if (!r || !g || !b) {
+      row.classList.add("hidden");
+      return;
+    }
+    row.classList.remove("hidden");
+    range.disabled = false;
+    row.classList.remove("disabled");
+    row.title = "";
+    if (kelvinDragging) return;
+    let k = presetKelvin();
+    if (k === null) {
+      k = gainsToKelvin(r.value, g.value, b.value);
+      if (kelvinLast !== null) {
+        const [lr, lg, lb] = kelvinToGains(kelvinLast);
+        if (lr === r.value && lg === g.value && lb === b.value) k = kelvinLast;
+      }
+    }
+    range.value = String(k);
+    applyKelvinFill(range, k);
+    val.textContent = k + "K";
+  }
+
+  async function applyKelvin(k) {
+    const ct = S.controls.color_temp;
+    let force = false;
+    if (ct && ct.value !== 12) {
+      // 拖动即切到「自定义」；切换后固件可能保留旧 RGB 值，三通道全部强制重写
+      const sw = await call({ id: "color_temp", value: 12 });
+      if (!(sw && sw.ok)) {
+        toast((sw && sw.error) || "切换到自定义色温失败", true);
+        renderColor();
+        return;
+      }
+      ct.value = sw.value;
+      force = true;
+    }
+    const [rr, gg, bb] = kelvinToGains(k);
+    for (const [id, target] of [["red", rr], ["green", gg], ["blue", bb]]) {
+      const c = S.controls[id];
+      if (!c || (!force && c.value === target)) continue;
+      const res = await call({ id, value: target });
+      if (!(res && res.ok)) {
+        toast((res && res.error) || "写入色温失败", true);
+        break;
+      }
+      c.value = res.value;
+    }
+    kelvinLast = k;
+    renderColor();
+  }
+
+  // 串行队列：拖动过程中多次停顿只保留最新的 K，写完最新值前不会乱同步滑块
+  async function runKelvin() {
+    kelvinBusy = true;
+    try {
+      while (kelvinPending !== null) {
+        const k = kelvinPending;
+        kelvinPending = null;
+        await applyKelvin(k);
+      }
+    } finally {
+      kelvinBusy = false;
+      kelvinDragging = false;
+      syncKelvin();
+    }
+  }
+
+  function queueKelvin(k) {
+    kelvinPending = k;
+    if (!kelvinBusy) runKelvin();
+  }
+
   function renderColor() {
     const contrast = $("contrastControls");
     contrast.innerHTML = "";
@@ -332,8 +499,8 @@
     const hint = $("colorHint");
     if (hint) {
       hint.textContent = presetLocked
-        ? "当前为预设色温档，RGB 增益只读；切到「自定义」后可调"
-        : "自定义档下 RGB 增益（0–100）直接写入显示器色彩矩阵";
+        ? "预设色温档下 RGB 增益只读；拖动 K 滑块会自动切到「自定义」并写入 RGB"
+        : "自定义档：K 值按 RGB 增益换算（6500K = 30/30/30，下限 30），也可直接调 RGB";
     }
     $("disc-color").classList.toggle("hidden", have === 0 && !ct && !S.controls.contrast);
     updateSummaries();
@@ -596,6 +763,19 @@
       const v = Number(raw);
       if (!CT_OPTIONS.some((o) => o.value === v)) return;
       setColorTemp(v);
+    });
+
+    const kelvin = $("kelvinSlider");
+    kelvin.addEventListener("input", () => {
+      const k = Number(kelvin.value);
+      $("kelvinVal").textContent = k + "K";
+      applyKelvinFill(kelvin, k);
+      kelvinDragging = true;
+      clearTimeout(kelvinTimer);
+      kelvinTimer = setTimeout(() => {
+        kelvinTimer = null;
+        queueKelvin(k);
+      }, 250);
     });
 
     await refresh(true);

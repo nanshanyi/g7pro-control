@@ -50,6 +50,11 @@
             <span class="ct-label">色温预设</span>
             <select class="ct-select" id="colorTempSelect" aria-label="色温预设"></select>
           </div>
+          <div class="kt-row" id="kelvinRow">
+            <span class="slider-label">色温</span>
+            <input class="slider" id="kelvinSlider" type="range" min="3000" max="10000" step="100" value="6500" aria-label="色温（K）" />
+            <span class="slider-val kelvin-val" id="kelvinVal">6500K</span>
+          </div>
           <div id="rgbRows"></div>
           <div class="hint" id="colorHint">增益直接写入显示器硬件色彩矩阵，立即生效</div>
         </div>
