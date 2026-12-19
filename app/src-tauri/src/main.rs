@@ -60,9 +60,55 @@ fn hide_panel_if_unfocused(window: WebviewWindow) {
 }
 
 #[tauri::command]
-fn resize_panel(window: WebviewWindow, height: f64) {
+fn resize_panel(window: WebviewWindow, height: f64) -> f64 {
+    #[cfg(target_os = "windows")]
+    if let (Ok(Some(monitor)), Ok(position), Ok(size)) = (
+        window.current_monitor(),
+        window.outer_position(),
+        window.inner_size(),
+    ) {
+        let (new_size, new_position, limit) = fit_windows_panel(
+            *monitor.work_area(),
+            monitor.scale_factor(),
+            height,
+            position.x as f64,
+            position.y as f64 + size.height as f64,
+        );
+        let visible = window.is_visible().unwrap_or(false);
+        let _ = window.set_size(new_size);
+        if visible {
+            let _ = window.set_position(new_position);
+        }
+        return limit;
+    }
     let h = height.clamp(120.0, 680.0);
     let _ = window.set_size(LogicalSize::new(360.0, h));
+    680.0
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn fit_windows_panel(
+    area: tauri::PhysicalRect<i32, u32>,
+    scale: f64,
+    height: f64,
+    x: f64,
+    bottom: f64,
+) -> (LogicalSize<f64>, PhysicalPosition<i32>, f64) {
+    let margin = 6.0 * scale;
+    let left = area.position.x as f64 + margin;
+    let top = area.position.y as f64 + margin;
+    let right = area.position.x as f64 + area.size.width as f64 - margin;
+    let lower = area.position.y as f64 + area.size.height as f64 - margin;
+    let limit = ((lower - top).max(scale) / scale).min(680.0);
+    let h = height.clamp(120.0, 680.0).min(limit);
+    let width = 360.0 * scale;
+    let x = x.clamp(left, (right - width).max(left));
+    let y = (bottom.min(lower) - h * scale).clamp(top, (lower - h * scale).max(top));
+    (
+        LogicalSize::new(360.0, h),
+        PhysicalPosition::new(x.round() as i32, y.round() as i32),
+        limit,
+    )
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -177,6 +223,31 @@ fn toggle_panel(app: &AppHandle, pos: PhysicalPosition<f64>) {
         .unwrap_or(tauri::PhysicalSize::new(360, 520));
     let w = size.width as f64;
     let h = size.height as f64;
+
+    #[cfg(target_os = "windows")]
+    if let Some(monitor) = win
+        .monitor_from_point(pos.x, pos.y)
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten())
+    {
+        let scale = monitor.scale_factor();
+        let (new_size, new_position, limit) = fit_windows_panel(
+            *monitor.work_area(),
+            scale,
+            h / scale,
+            pos.x - 360.0 * scale / 2.0,
+            pos.y - 10.0 * scale,
+        );
+        let _ = win.set_size(new_size);
+        let _ = win.set_position(new_position);
+        let _ = win.eval(format!(
+            "document.documentElement.style.setProperty('--panel-max-height', '{limit}px')"
+        ));
+        let _ = win.show();
+        let _ = win.set_focus();
+        return;
+    }
 
     // 按托盘点击位置找到所在显示器，面板弹在该显示器范围内（多屏时不能只按宽高钳制）
     let bounds = app
@@ -328,4 +399,48 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod panel_geometry_tests {
+    use super::*;
+    use tauri::{PhysicalRect, PhysicalSize};
+
+    fn area(x: i32, y: i32, width: u32, height: u32) -> PhysicalRect<i32, u32> {
+        PhysicalRect {
+            position: PhysicalPosition::new(x, y),
+            size: PhysicalSize::new(width, height),
+        }
+    }
+
+    #[test]
+    fn expansion_and_collapse_keep_the_bottom_above_the_taskbar() {
+        let work = area(0, 0, 1920, 1040);
+        let (_, collapsed, _) = fit_windows_panel(work, 1.0, 400.0, 1700.0, 1034.0);
+        let (size, expanded, _) = fit_windows_panel(work, 1.0, 650.0, 1700.0, 1034.0);
+        assert_eq!(collapsed.y, 634);
+        assert_eq!(expanded.y, 384);
+        assert_eq!(expanded.y as f64 + size.height, 1034.0);
+        assert_eq!(expanded.x, 1554);
+        let (_, again, _) = fit_windows_panel(work, 1.0, 400.0, expanded.x as f64, 1034.0);
+        assert_eq!(again, collapsed);
+    }
+
+    #[test]
+    fn short_high_dpi_screen_caps_height_to_the_work_area() {
+        let (size, position, limit) =
+            fit_windows_panel(area(0, 0, 1920, 900), 1.5, 680.0, 1800.0, 1000.0);
+        assert_eq!(limit, 588.0);
+        assert_eq!(size.height, 588.0);
+        assert_eq!(position, PhysicalPosition::new(1371, 9));
+        assert_eq!(position.y as f64 + size.height * 1.5, 891.0);
+    }
+
+    #[test]
+    fn secondary_monitor_preserves_negative_origin_and_top_taskbar_inset() {
+        let (size, position, _) =
+            fit_windows_panel(area(-1920, 48, 1920, 1032), 1.0, 680.0, -2000.0, 600.0);
+        assert_eq!(position, PhysicalPosition::new(-1914, 54));
+        assert!(position.y as f64 + size.height <= 1074.0);
+    }
 }

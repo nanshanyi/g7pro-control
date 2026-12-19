@@ -176,7 +176,7 @@ test("keeps daily controls on the home panel and contrast in the color disclosur
   assert.equal(p.elements.contrastControls.children[0].dataset.id, "contrast");
   assert.equal(p.text("sumColor"), "对比度 50");
   assert.equal(p.elements["disc-color"].classList.contains("hidden"), false);
-  assert.deepEqual(p.elements.sourceSeg.children.map((button) => button.textContent), ["USB-C", "切到 DP…"]);
+  assert.deepEqual(p.elements.sourceSeg.children.map((button) => button.textContent), ["USB-C", "DP", "HDMI 1", "HDMI 2"]);
   assert.equal(p.disclosures[0].attributes["aria-expanded"], "false");
   p.disclosures[0].listeners.click();
   assert.equal(p.disclosures[0].attributes["aria-expanded"], "true");
@@ -193,6 +193,27 @@ test("manages existing presets without exposing delete controls by default", asy
   assert.equal(p.elements.presetMenu.open, false);
   p.elements.managePresetsBtn.listeners.click();
   assert.equal(p.elements.presetList.classList.contains("managing"), false);
+});
+
+test("switches each input with one click and keeps the current input disabled", async () => {
+  for (const [current, target, label] of [[8, 7, "DP"], [8, 5, "HDMI 1"], [8, 6, "HDMI 2"], [7, 8, "USB-C"]]) {
+    const writes = [];
+    const p = await panel({}, {
+      controls: { input: { value: current, max: 14 } },
+      setValue: (args) => {
+        writes.push(args);
+        return { ok: true, value: args.value };
+      },
+    });
+    const active = p.elements.sourceSeg.children.find((b) => b.classList.contains("active"));
+    assert.equal(active.disabled, true);
+    const button = p.elements.sourceSeg.children.find((b) => b.textContent === label);
+    await button.listeners.click();
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].id, "input");
+    assert.equal(writes[0].value, target);
+    assert.equal(button.textContent, label);
+  }
 });
 
 test("does not imply HDR is off when display status is unavailable", async () => {

@@ -189,17 +189,9 @@
   const SOURCES = [
     { label: "USB-C", code: 8, known: true },
     { label: "DP", code: 7, known: true },
+    { label: "HDMI 1", code: 5, known: true },
+    { label: "HDMI 2", code: 6, known: true },
   ];
-
-  let armedSource = null;
-  function disarmSource() {
-    if (!armedSource) return;
-    clearTimeout(armedSource.timer);
-    armedSource.btn.textContent = armedSource.label;
-    armedSource.btn.classList.remove("arm");
-    $("sourceHint").textContent = "切换后需在 PC 或显示器上切回";
-    armedSource = null;
-  }
 
   async function switchInput(s) {
     const r = await call({ id: "input", value: s.code });
@@ -207,37 +199,14 @@
       toast((r && r.error) || "切换输入源失败", true);
       return;
     }
-    toast(
-      s.code === 7
-        ? "已切到 DP：面板会随 USB-C 失联，切回需在 PC 端或 OSD 操作"
-        : "已切到 " + s.label
-    );
+    toast("已切到 " + s.label + "：面板会随原输入失联，切回需在另一端或 OSD 操作");
     await refresh(true);
-  }
-
-  function requestSourceSwitch(btn, s) {
-    if (!armedSource || armedSource.code !== s.code) {
-      disarmSource();
-      btn.classList.add("arm");
-      btn.textContent = "确认切到 " + s.label + "？";
-      $("sourceHint").textContent = "再次点击确认；切换后本机可能失联，需在另一端或 OSD 切回。";
-      armedSource = {
-        btn,
-        code: s.code,
-        label: btn.dataset.label,
-        timer: setTimeout(disarmSource, 3500),
-      };
-      return;
-    }
-    disarmSource();
-    switchInput(s);
   }
 
   function renderSources() {
     const seg = $("sourceSeg");
     const sec = $("sourceSection");
     seg.innerHTML = "";
-    disarmSource();
     const inp = S.controls.input;
     if (!inp) {
       sec.classList.add("hidden");
@@ -245,10 +214,8 @@
     }
     sec.classList.remove("hidden");
     for (const s of SOURCES) {
-      const current = inp.value === s.code;
-      const label = current ? s.label : "切到 " + s.label + "…";
+      const label = s.label;
       const b = el("button", "seg-btn", label);
-      b.dataset.label = label;
       b.type = "button";
       if (!s.known) {
         b.disabled = true;
@@ -259,11 +226,8 @@
         b.disabled = true;
         b.title = "当前输入";
       } else {
-        b.title =
-          s.code === 7
-            ? "切到 DP；切换后本机可能 DDC 失联，需在 PC 端或 OSD 切回 USB-C"
-            : "切到 " + s.label;
-        b.addEventListener("click", () => requestSourceSwitch(b, s));
+        b.title = "切到 " + s.label + "；切换后本机可能 DDC 失联，需在另一端或 OSD 切回";
+        b.addEventListener("click", () => switchInput(s));
       }
       seg.append(b);
     }
@@ -523,7 +487,6 @@
       dot.classList.remove("on");
       $("statusSummary").textContent = "";
       $("presetMenu").open = false;
-      disarmSource();
       $("stateTitle").textContent = "未发现可控制的外接显示器";
       $("stateMsg").textContent =
         S.error || "请确认显示器已开机，并处于 USB-C 输入（DDC/CI 需在 OSD 中开启）";
@@ -614,7 +577,11 @@
       const h = Math.ceil(panel.getBoundingClientRect().height);
       if (h <= 0 || h === last) return;
       last = h;
-      invoke("resize_panel", { height: h }).catch(() => {});
+      invoke("resize_panel", { height: h }).then((limit) => {
+        if (Number.isFinite(limit) && limit > 0) {
+          document.documentElement.style.setProperty("--panel-max-height", limit + "px");
+        }
+      }).catch(() => {});
     };
     if (window.ResizeObserver) new ResizeObserver(fire).observe(panel);
     window.addEventListener("resize", fire);

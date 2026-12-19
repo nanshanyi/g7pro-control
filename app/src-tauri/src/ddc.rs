@@ -67,7 +67,8 @@ impl SetOut {
 
 /// 已确认可由这台 27G7S-PRO 控制的项目（id, 上限）。
 /// 上限来自实测：亮度/对比度/RGB 增益 100，音量按 0–100 显示
-/// （固件 max 报 65535），mute 0=静音 1=有声（实测为 0/1，非 MCCS 的 1/2），input 当前已知值 8=USB-C，
+/// （固件 max 报 65535），mute 0=静音 1=有声（实测为 0/1，非 MCCS 的 1/2），
+/// input 实测 8=USB-C、7=DP、5=HDMI 1、6=HDMI 2，
 /// color_temp=0x14（固件 max 12，仅接受 5/8/11/12）。
 /// 电源模式 (0xD6) 已移除：关屏可由系统完成，软件也唤不醒已休眠的显示器，风险大于价值。
 /// 黑电平 RGB（0x6C/6E/70）虽实测可写，但对应 OSD 选项不明、属工厂校准级参数，未纳入界面。
@@ -102,9 +103,9 @@ mod imp {
     use super::*;
     use std::path::Path;
 
-    /// 探测时选中的显示器（m1ddc 序号, 名称）。写入时按名称重新定位同一台；
-    /// 找不到就报错，绝不退回到其它显示器。
-    static TARGET: Mutex<Option<(u32, String)>> = Mutex::new(None);
+    /// 探测时选中的显示器（系统 UUID, EDID 名称）。写入时按 UUID 重新定位同一台，
+    /// 回退按名称；找不到就报错，绝不退回到其它显示器。
+    static TARGET: Mutex<Option<(Option<String>, String)>> = Mutex::new(None);
 
     #[derive(Clone, Debug)]
     struct Display {
@@ -230,18 +231,42 @@ mod imp {
         out.lines().filter_map(parse_display_line).collect()
     }
 
-    /// 优先沿用上次目标；否则选第一台 EDID 名称可读的，再退到第一台。
-    fn select_display(disps: &[Display]) -> Option<Display> {
+    /// 该路 DDC 是否有应答（同型号经 USB-C 与 HDMI 同时接入时，两条链路 EDID 同名，
+    /// 只有当前活动输入那一路会应答 DDC）。
+    fn responds(bin: &str, index: u32) -> bool {
+        get_control(bin, index, "luminance").is_some() || get_control(bin, index, "input").is_some()
+    }
+
+    /// 优先沿用上次目标（UUID 优先，其次同名）；在候选里选能应答 DDC 的那一路，
+    /// 全部无应答时保持旧行为：取第一台 EDID 名称可读的，再退到第一台。
+    fn select_display(bin: &str, disps: &[Display]) -> Option<Display> {
         let stored = TARGET.lock().map(|g| g.clone()).unwrap_or(None);
-        if let Some((_, ref name)) = stored {
-            if let Some(d) = disps.iter().find(|d| &d.name == name) {
-                return Some(d.clone());
+        let mut order: Vec<usize> = Vec::new();
+        if let Some((ref uuid, ref name)) = stored {
+            if let Some(u) = uuid.as_deref() {
+                if let Some(i) = disps.iter().position(|d| d.uuid.as_deref() == Some(u)) {
+                    order.push(i);
+                }
+            }
+            for (i, d) in disps.iter().enumerate() {
+                if &d.name == name && !order.contains(&i) {
+                    order.push(i);
+                }
             }
         }
-        disps
+        for i in 0..disps.len() {
+            if !order.contains(&i) {
+                order.push(i);
+            }
+        }
+        if let Some(&i) = order.iter().find(|&&i| responds(bin, disps[i].index)) {
+            return Some(disps[i].clone());
+        }
+        order
             .iter()
+            .map(|&i| &disps[i])
             .find(|d| !d.name.starts_with("显示器 "))
-            .or_else(|| disps.first())
+            .or_else(|| order.first().map(|&i| &disps[i]))
             .cloned()
     }
 
@@ -308,13 +333,13 @@ mod imp {
             );
         };
         let disps = list_displays(&bin);
-        let Some(display) = select_display(&disps) else {
-            return ProbeOut::err("未发现外接显示器：请确认显示器已开机，并处于 USB-C 输入");
+        let Some(display) = select_display(&bin, &disps) else {
+            return ProbeOut::err("未发现外接显示器：请确认显示器已开机，并处于本机连接的输入口");
         };
         let idx = display.index;
         let name = display.name.clone();
         if let Ok(mut g) = TARGET.lock() {
-            *g = Some((idx, name.clone()));
+            *g = Some((display.uuid.clone(), name.clone()));
         }
 
         let mut controls = BTreeMap::new();
@@ -330,6 +355,9 @@ mod imp {
             return ProbeOut::err("未读到任何可控项：请确认显示器已开启 DDC/CI");
         }
         let input_label = match controls.get("input").map(|c| c.value) {
+            Some(5) => "HDMI 1".to_string(),
+            Some(6) => "HDMI 2".to_string(),
+            Some(7) => "DP".to_string(),
             Some(8) => "USB-C".to_string(),
             Some(v) => format!("输入码 {}", v),
             None => String::new(),
@@ -356,13 +384,30 @@ mod imp {
             return SetOut::fail("未找到 m1ddc");
         };
         let stored = TARGET.lock().map(|g| g.clone()).unwrap_or(None);
-        let Some((_, target_name)) = stored else {
+        let Some((stored_uuid, target_name)) = stored else {
             return SetOut::fail("尚未探测到目标显示器，请先刷新");
         };
-        // 每次调用都重新列举，按名称定位到同一台显示器（序号可能随枚举变化）
+        // 每次调用都重新列举，按 UUID 定位到同一台显示器（序号可能随枚举变化）；
+        // 同名多路时选有应答的那一路。
         let disps = list_displays(&bin);
-        let Some(display) = disps.iter().find(|d| d.name == target_name) else {
-            return SetOut::fail(format!("目标显示器「{}」未连接，已取消写入", target_name));
+        let by_uuid = stored_uuid
+            .as_deref()
+            .and_then(|u| disps.iter().find(|d| d.uuid.as_deref() == Some(u)));
+        let display = match by_uuid {
+            Some(d) => d,
+            None => {
+                let same: Vec<&Display> = disps.iter().filter(|d| d.name == target_name).collect();
+                if same.is_empty() {
+                    return SetOut::fail(format!(
+                        "目标显示器「{}」未连接，已取消写入",
+                        target_name
+                    ));
+                }
+                match same.iter().position(|d| responds(&bin, d.index)) {
+                    Some(i) => same[i],
+                    None => same[0],
+                }
+            }
         };
         let idx = display.index;
         let val = value.clamp(0, max);
@@ -609,6 +654,9 @@ mod imp {
                     *g = Some((name.clone(), ord));
                 }
                 let input_label = match controls.get("input").map(|c| c.value) {
+                    Some(5) => "HDMI 1".to_string(),
+                    Some(6) => "HDMI 2".to_string(),
+                    Some(7) => "DP".to_string(),
                     Some(8) => "USB-C".to_string(),
                     Some(v) => format!("输入码 {}", v),
                     None => String::new(),
