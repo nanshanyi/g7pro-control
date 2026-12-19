@@ -221,6 +221,22 @@ test("does not imply HDR is off when display status is unavailable", async () =>
   assert.equal(p.text("statusSummary"), "分辨率未知 · 刷新率未知 · HDR 未知");
 });
 
+test("removes preset 11 without mislabeling an existing cold setting as warm", async () => {
+  const writes = [];
+  const p = await panel({}, {
+    controls: { color_temp: { value: 11, max: 12 } },
+    setValue: (args) => { writes.push(args); return { ok: true, value: args.value }; },
+  });
+  const select = p.elements.colorTempSelect;
+  assert.equal(select.value, "");
+  assert.equal(select.children[0].textContent, "冷色（当前）");
+  assert.equal(select.children[0].disabled, true);
+  assert.deepEqual(select.children.filter((o) => !o.disabled).map((o) => o.textContent), ["暖色", "冷色", "自定义"]);
+  select.listeners.change({ target: { value: "11" } });
+  assert.equal(writes.length, 0);
+  assert.equal(p.text("sumColor"), "冷色");
+});
+
 test("opens preset naming directly from the empty state and restores it on cancel", async () => {
   const p = await panel({});
   const save = p.elements.presetList.children[0];

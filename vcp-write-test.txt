@@ -59,3 +59,8 @@ User confirmed OSD color temperature is standard.
 This command resets color settings and can change brightness/contrast; preserve them
 before use, wait for DDC recovery, verify the result, then restore brightness/contrast.
 Windows execution and menu integration are not yet verified.
+
+== color preset 11 OSD confirmation 2026-12-19 ==
+User selected preset 11 and confirmed the OSD displays cold.
+Previously measured 0x14=11 RGB=50/46/42; 0x14=8 RGB=47/50/47.
+Both were identified as cold, but their RGB differs; retain both as distinct choices.

@@ -240,7 +240,6 @@
   const CT_OPTIONS = [
     { value: 5, label: "暖色" },
     { value: 8, label: "冷色" },
-    { value: 11, label: "预设 11" },
     { value: 12, label: "自定义" },
   ];
 
@@ -256,8 +255,7 @@
       if (rgb && rgb[0] === 50 && rgb[1] === 50 && rgb[2] === 42) return { label: "暖色", standard: false };
       return { label: "预设 5", standard: false };
     }
-    if (ct.value === 8) return { label: "冷色", standard: false };
-    if (ct.value === 11) return { label: "预设 11", standard: false };
+    if (ct.value === 8 || ct.value === 11) return { label: "冷色", standard: false };
     if (ct.value === 12) return { label: "自定义", standard: false };
     return { label: "预设 " + ct.value, standard: false };
   }
@@ -273,10 +271,12 @@
     }
     row.classList.remove("hidden");
     const state = colorTempState();
+    const selectable = CT_OPTIONS.some((o) => o.value === ct.value);
     sel.innerHTML = "";
-    if (state.standard) {
-      const o = el("option", "", "标准（OSD）");
+    if (state.standard || !selectable) {
+      const o = el("option", "", state.standard ? "标准（OSD）" : state.label + "（当前）");
       o.value = "";
+      o.disabled = true;
       sel.append(o);
     }
     for (const opt of CT_OPTIONS) {
@@ -284,8 +284,7 @@
       o.value = String(opt.value);
       sel.append(o);
     }
-    if (state.standard) sel.value = "";
-    else sel.value = CT_OPTIONS.some((o) => o.value === ct.value) ? String(ct.value) : "5";
+    sel.value = state.standard || !selectable ? "" : String(ct.value);
   }
 
   async function setColorTemp(v) {
