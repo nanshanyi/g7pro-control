@@ -32,9 +32,7 @@
     '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>';
 
   let S = { ok: false, display: "", error: "", input_label: "", controls: {}, status: {} };
-  let presets = [];
   let openDisc = { color: false, status: false };
-  let managingPresets = false;
   try {
     const saved = JSON.parse(localStorage.getItem("hisense.openDisc") || "null");
     if (saved && typeof saved === "object") openDisc = Object.assign(openDisc, saved);
@@ -341,109 +339,6 @@
     updateSummaries();
   }
 
-  /* ---------- presets ---------- */
-
-  function renderPresets() {
-    const list = $("presetList");
-    list.classList.toggle("managing", managingPresets);
-    [...list.children].forEach((c) => {
-      if (!c.classList.contains("preset-input")) c.remove();
-    });
-    const frag = document.createDocumentFragment();
-    for (const p of presets) {
-      const chip = el("div", "preset-chip");
-      const apply = el("button", "preset-apply", p.name);
-      apply.type = "button";
-      apply.title = "应用预设";
-      apply.addEventListener("click", () => applyPreset(p.name));
-
-      const del = el("button", "preset-del", "×");
-      del.type = "button";
-      del.title = "删除预设";
-      del.setAttribute("aria-label", "删除预设「" + p.name + "」");
-      del.addEventListener("click", async (e) => {
-        e.stopPropagation();
-        try {
-          presets = await invoke("delete_preset", { name: p.name });
-        } catch (e2) {
-          toast(typeof e2 === "string" ? e2 : "删除预设失败", true);
-        }
-        renderPresets();
-      });
-
-      chip.append(apply, del);
-      frag.append(chip);
-    }
-    list.append(frag);
-    if (!presets.length && !document.querySelector(".preset-input")) {
-      const save = el("button", "preset-empty", "＋ 保存当前配置");
-      save.type = "button";
-      save.addEventListener("click", startSavePreset);
-      list.append(save);
-    }
-  }
-
-  async function applyPreset(name) {
-    let res;
-    try {
-      res = await invoke("apply_preset", { name });
-    } catch (e) {
-      toast(typeof e === "string" ? e : "应用预设失败", true);
-      return;
-    }
-    const bad = (res || []).filter((r) => !r.ok);
-    if (bad.length) toast("部分写入失败：" + (bad[0].error || "未知错误"), true);
-    else toast("已应用预设「" + name + "」");
-    await refresh(false);
-  }
-
-  function startSavePreset() {
-    if (document.querySelector(".preset-input")) return;
-    const addBtn = $("addPresetBtn");
-    $("presetMenu").open = false;
-    const empty = document.querySelector(".preset-empty");
-    if (empty) empty.remove();
-    addBtn.classList.add("hidden");
-    const inp = el("input", "preset-input");
-    inp.type = "text";
-    inp.placeholder = "预设名，回车保存";
-    inp.setAttribute("aria-label", "预设名称");
-    inp.maxLength = 20;
-    $("presetList").append(inp);
-    inp.focus();
-
-    let finished = false;
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      inp.remove();
-      addBtn.classList.remove("hidden");
-      renderPresets();
-    };
-
-    inp.addEventListener("keydown", async (e) => {
-      e.stopPropagation();
-      if (e.key === "Enter") {
-        const name = inp.value.trim();
-        if (!name) {
-          finish();
-          return;
-        }
-        try {
-          presets = await invoke("save_preset", { name });
-          finish();
-          renderPresets();
-          toast("已保存预设「" + name + "」");
-        } catch (err) {
-          toast(typeof err === "string" ? err : (err && err.message) || "保存失败", true);
-        }
-      } else if (e.key === "Escape") {
-        finish();
-      }
-    });
-    inp.addEventListener("blur", () => setTimeout(finish, 120));
-  }
-
   /* ---------- render ---------- */
 
   function renderDisplayStatus() {
@@ -495,7 +390,6 @@
       status.textContent = "未连接";
       dot.classList.remove("on");
       $("statusSummary").textContent = "";
-      $("presetMenu").open = false;
       $("stateTitle").textContent = "未发现可控制的外接显示器";
       $("stateMsg").textContent =
         S.error || "请确认显示器已开机，并处于 USB-C 输入（DDC/CI 需在 OSD 中开启）";
@@ -524,7 +418,6 @@
     renderColor();
 
     applyDiscUI();
-    renderPresets();
     updateSummaries();
   }
 
@@ -696,20 +589,6 @@
 
     $("refreshBtn").addEventListener("click", () => refresh(true));
     $("retryBtn").addEventListener("click", () => refresh(true));
-    $("addPresetBtn").addEventListener("click", startSavePreset);
-    $("managePresetsBtn").addEventListener("click", () => {
-      managingPresets = !managingPresets;
-      $("managePresetsBtn").textContent = managingPresets ? "完成管理" : "管理预设";
-      $("managePresetsBtn").setAttribute("aria-pressed", String(managingPresets));
-      $("presetMenu").open = false;
-      renderPresets();
-    });
-    document.addEventListener("click", (e) => {
-      if (!$("presetMenu").contains(e.target)) $("presetMenu").open = false;
-    });
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") $("presetMenu").open = false;
-    });
     $("colorTempSelect").addEventListener("change", (e) => {
       const raw = e.target.value;
       if (!raw) return;
@@ -717,12 +596,6 @@
       if (!CT_OPTIONS.some((o) => o.value === v)) return;
       setColorTemp(v);
     });
-
-    try {
-      presets = await invoke("list_presets");
-    } catch (e) {
-      presets = [];
-    }
 
     await refresh(true);
 

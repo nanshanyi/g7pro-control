@@ -19,7 +19,7 @@ Hisense Monitor Control 是一款海信显示器控制工具，常驻 **macOS �
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/macos-panel.png" />
   <source media="(prefers-color-scheme: light)" srcset="docs/images/macos-panel-light.png" />
-  <img src="docs/images/macos-panel-light.png" alt="macOS 显示器控制面板：显示状态、亮度、音量、信号源、预设与开机自启" width="360" />
+  <img src="docs/images/macos-panel-light.png" alt="macOS 显示器控制面板：显示状态、亮度、音量、信号源与开机自启" width="360" />
 </picture>
 
 macOS 实机截图；图标与截图随 GitHub 深浅色主题切换。
@@ -31,7 +31,6 @@ macOS 实机截图；图标与截图随 GitHub 深浅色主题切换。
 | 亮度与音量 | 主面板直接拖动滑杆；点击扬声器图标切换静音 |
 | 信号源 | 一键切换 USB-C、DP、HDMI 1、HDMI 2 |
 | 画质与色彩 | 展开调节对比度、暖色 / 冷色 / 自定义色温；自定义模式下可调 RGB 增益 |
-| 配置预设 | 保存、应用和删除常用配置；预设不切换输入源 |
 | 显示详情 | 查看输出分辨率、系统刷新率、HDR、FreeSync 与 DDC 回报刷新率 |
 | 开机自启 | 在面板底部开启；登录后常驻菜单栏或托盘，不自动展开面板 |
 | 自动更新 | 启动时与每 6 小时检查；自动下载、校验签名、安装并重启，也可手动检查 |
@@ -61,7 +60,7 @@ Mac 应用不显示 Dock 图标，启动后请在**菜单栏右侧**查找；Win
 
 开机自启默认关闭，可在面板底部开启。开启前请先完成安装，避免登录项指向临时构建目录。
 
-> **切换输入源会立即执行。** 切走后，当前电脑可能失去 DDC 通道，无法再从本机切回。请在另一台电脑上切回，或使用显示器 OSD。预设不会保存或切换输入源。
+> **切换输入源会立即执行。** 切走后，当前电脑可能失去 DDC 通道，无法再从本机切回。请在另一台电脑上切回，或使用显示器 OSD。
 
 ### 自动更新
 
@@ -110,10 +109,6 @@ Mac 应用不显示 Dock 图标，启动后请在**菜单栏右侧**查找；Win
 ### 开机自启为什么需要固定安装位置？
 
 登录项必须能找到已安装的应用。Mac 请使用 `/Applications` 中的版本；macOS 13+ 使用原生应用登录项，旧系统使用关联应用身份的 LaunchAgent。旧注册仅在新方式成功启用后移除；系统要求批准时，请到“系统设置 → 通用 → 登录项”中允许应用。Windows 使用当前用户的启动注册项。
-
-### 预设保存在哪里？
-
-Mac 位于 `~/Library/Application Support/local.lee.hisensemonitorcontrol/presets.json`，Windows 位于当前用户的应用数据目录。预设保存色温、亮度、对比度、RGB、音量和静音，不保存信号源。
 
 ## 本地构建
 
@@ -197,7 +192,7 @@ app/
   AppIcon.icon/          macOS 原生多外观图标源文件
   app-icon*.png          深浅色静态图标
   src-tauri/src/
-    main.rs              窗口、托盘、预设与原生命令
+    main.rs              窗口、托盘与原生命令
     ddc.rs               DDC 平台适配与控制项白名单
     macos_autostart.rs    Mac 原生登录项及旧注册迁移
     updater.rs           更新检查、签名下载、安装与重启
@@ -237,7 +232,7 @@ macOS 实机细节：
 - **HDR**通过动态加载的 CoreDisplay 私有查询接口读取系统 HDR 输出状态。此机手动切换 OSD 开→关→开时，读数对应 true→false→true。
 - **FreeSync**从对应显示器 IORegistry 的 `SupportsVariableRefreshRate` 读取当前宣告的 VRR 能力；此机已验证与 OSD 开关同步。不能将其等同于系统正在使用 VRR。
 - 原生读取器 `display-info` 随应用打包，按 DDC 目标的系统 UUID 匹配同一台显示器，不使用主屏幕数据兜底。接口缺失、读取失败或尚未支持的平台显示“未知”，不影响原有 DDC 控制。
-- 这些项目仅用于显示，随手动刷新或面板聚焦刷新更新，不提供开关、不写入预设。
+- 这些项目仅用于显示，随手动刷新或面板聚焦刷新更新，不提供开关。
 
 ### 实机探测与固件特性
 

@@ -75,7 +75,7 @@ async function panel(status, options = {}) {
         : name === "install_update" ? options.installUpdate && options.installUpdate(args)
         : name === "autostart_status" ? options.autostart || false
         : name === "set_autostart" ? options.setAutostart ? options.setAutostart(args) : args.enabled
-        : name === "probe" ? probe : name === "list_presets" ? options.presets || []
+        : name === "probe" ? probe
         : name === "set_value" && options.setValue ? options.setValue(args) : [] } },
     setInterval: (callback, delay) => { intervals.push({ callback, delay }); },
     addEventListener: (name, callback) => { (windowListeners[name] ||= []).push(callback); },
@@ -376,18 +376,6 @@ test("keeps daily controls on the home panel and contrast in the color disclosur
   assert.equal(p.elements["disc-color"].classList.contains("open"), true);
 });
 
-test("manages existing presets without exposing delete controls by default", async () => {
-  const p = await panel({}, { presets: [{ name: "日常", values: {} }] });
-  assert.equal(p.elements.presetList.children[0].children[0].textContent, "日常");
-  assert.equal(p.elements.presetList.classList.contains("managing"), false);
-  p.elements.managePresetsBtn.listeners.click();
-  assert.equal(p.elements.presetList.classList.contains("managing"), true);
-  assert.equal(p.elements.managePresetsBtn.attributes["aria-pressed"], "true");
-  assert.equal(p.elements.presetMenu.open, false);
-  p.elements.managePresetsBtn.listeners.click();
-  assert.equal(p.elements.presetList.classList.contains("managing"), false);
-});
-
 test("switches each input with one click and keeps the current input disabled", async () => {
   for (const [current, target, label] of [[8, 7, "DP"], [8, 5, "HDMI 1"], [8, 6, "HDMI 2"], [7, 8, "USB-C"]]) {
     const writes = [];
@@ -428,17 +416,6 @@ test("removes preset 11 without mislabeling an existing cold setting as warm", a
   select.listeners.change({ target: { value: "11" } });
   assert.equal(writes.length, 0);
   assert.equal(p.text("sumColor"), "冷色");
-});
-
-test("opens preset naming directly from the empty state and restores it on cancel", async () => {
-  const p = await panel({});
-  const save = p.elements.presetList.children[0];
-  save.listeners.click();
-  const input = p.elements.presetList.children[0];
-  assert.equal(input.classList.contains("preset-input"), true);
-  assert.equal(p.elements.presetMenu.open, false);
-  await input.listeners.keydown({ key: "Escape", stopPropagation() {} });
-  assert.equal(p.elements.presetList.children[0].textContent, "＋ 保存当前配置");
 });
 
 test("refreshes the mute icon without adding text or changing the saved volume level", async () => {
