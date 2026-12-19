@@ -102,6 +102,8 @@ jobs:
       - name: Test shared UI
         working-directory: app
         run: npm test
+      - name: Build bundled resources
+        run: sh scripts/build-m1ddc.sh
       - name: Check and test native code
         working-directory: app/src-tauri
         run: |
