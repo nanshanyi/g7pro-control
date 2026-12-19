@@ -1,0 +1,247 @@
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { test } = require("node:test");
+const vm = require("node:vm");
+const UI = join(__dirname, "../ui");
+
+class Element {
+  constructor() {
+    this.children = [];
+    this.listeners = {};
+    this.textContent = "";
+    this.dataset = {};
+    this.attributes = {};
+    this.style = { setProperty() {} };
+    const classes = new Set();
+    this.classList = {
+      add: (name) => classes.add(name),
+      remove: (name) => classes.delete(name),
+      contains: (name) => classes.has(name),
+      toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)),
+    };
+  }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  set className(value) {
+    for (const name of value.split(" ").filter(Boolean)) this.classList.add(name);
+  }
+  set innerHTML(_) { this.children = []; }
+  append(...children) {
+    for (const child of children) {
+      for (const node of child.fragment ? child.children : [child]) {
+        node.parent = this;
+        this.children.push(node);
+      }
+    }
+  }
+  remove() { this.parent.children = this.parent.children.filter((c) => c !== this); }
+  focus() {}
+  addEventListener(name, callback) { this.listeners[name] = callback; }
+}
+
+async function panel(status, options = {}) {
+  const html = readFileSync(join(UI, "index.html"), "utf8");
+  const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map((m) => [m[1], new Element()]));
+  const listeners = {};
+  let probe = { ok: true, display: "27G7S-PRO", controls: options.controls || {}, status };
+  const disclosures = ["color", "status"].map((key) => {
+    const button = new Element();
+    button.dataset.disc = key;
+    return button;
+  });
+  const findClass = (name) => {
+    const find = (element) => element.classList?.contains(name)
+      ? element : (element.children || []).map(find).find(Boolean);
+    return Object.values(elements).map(find).find(Boolean) || null;
+  };
+  const document = {
+    getElementById: (id) => elements[id] || null,
+    createElement: () => new Element(),
+    createDocumentFragment: () => Object.assign(new Element(), { fragment: true }),
+    querySelector: (selector) => findClass(selector.slice(1)),
+    querySelectorAll: (selector) => selector === ".disc-head" ? disclosures : [],
+    addEventListener: (name, callback) => { listeners[name] = callback; },
+  };
+  const window = {
+    __TAURI__: { core: { invoke: async (name, args) =>
+      name === "probe" ? probe : name === "list_presets" ? options.presets || []
+        : name === "set_value" && options.setValue ? options.setValue(args) : [] } },
+    addEventListener: () => {},
+  };
+  vm.runInNewContext(readFileSync(join(UI, "app.js"), "utf8"), {
+    window, document, localStorage: { getItem: () => null, setItem() {} }, setTimeout, clearTimeout,
+  });
+  await listeners.DOMContentLoaded();
+  return {
+    text: (id) => elements[id].textContent,
+    elements,
+    disclosures,
+    refresh: async (next) => {
+      probe = next;
+      await elements.refreshBtn.listeners.click();
+    },
+  };
+}
+
+test("shows output resolution, refresh rates, HDR and FreeSync", async () => {
+  const p = await panel({
+    system_source: "macOS",
+    width: 3840, height: 2160, refresh_hz: 144, monitor_refresh_hz: 143.05,
+    hdr_enabled: true, freesync_enabled: true,
+  });
+  assert.equal(p.text("displayResolution"), "3840×2160");
+  assert.equal(p.text("displayRefresh"), "144 Hz");
+  assert.equal(p.text("displayDdcRefresh"), "143.05 Hz");
+  assert.equal(p.text("displayHdr"), "已开启");
+  assert.equal(p.text("displayFreesync"), "已开启");
+  assert.equal(p.text("displayStatusSource"), "macOS + DDC · 只读");
+});
+
+test("labels Windows system readings and does not infer an unavailable FreeSync state", async () => {
+  const p = await panel({
+    system_source: "Windows", width: 3840, height: 2160,
+    refresh_hz: 144000 / 1001, monitor_refresh_hz: 143.05, hdr_enabled: true,
+  });
+  assert.equal(p.text("displayStatusSource"), "Windows + DDC · 只读");
+  assert.equal(p.text("displayResolution"), "3840×2160");
+  assert.equal(p.text("displayRefresh"), "143.86 Hz");
+  assert.equal(p.text("displayHdr"), "已开启");
+  assert.equal(p.text("displayFreesync"), "未知");
+  assert.match(p.elements.displayHdr.title, /不是直接读取/);
+  assert.match(p.elements.displayFreesync.title, /未知不代表关闭/);
+});
+
+test("preserves explicit off states and displays unavailable readings as unknown", async () => {
+  const p = await panel({
+    width: 0, height: 2160, refresh_hz: 0, monitor_refresh_hz: null,
+    hdr_enabled: false, freesync_enabled: false,
+  });
+  assert.equal(p.text("displayResolution"), "未知");
+  assert.equal(p.text("displayRefresh"), "未知");
+  assert.equal(p.text("displayDdcRefresh"), "未知");
+  assert.equal(p.text("displayHdr"), "已关闭");
+  assert.equal(p.text("displayFreesync"), "已关闭");
+});
+
+test("clears stale status on refresh without hiding working DDC controls", async () => {
+  const p = await panel({ hdr_enabled: true, freesync_enabled: true });
+  await p.refresh({ ok: true, display: "27G7S-PRO", controls: {} });
+  for (const id of ["displayResolution", "displayRefresh", "displayDdcRefresh", "displayHdr", "displayFreesync"]) {
+    assert.equal(p.text(id), "未知");
+  }
+  assert.equal(p.elements.mainArea.classList.contains("hidden"), false);
+  await p.refresh({ ok: false, error: "未连接" });
+  assert.equal(p.elements.mainArea.classList.contains("hidden"), true);
+  assert.equal(p.elements.stateBox.classList.contains("hidden"), false);
+  assert.equal(p.text("statusSummary"), "");
+});
+
+test("keeps daily controls on the home panel and contrast in the color disclosure", async () => {
+  const p = await panel({ width: 3840, height: 2160, refresh_hz: 144, hdr_enabled: true }, {
+    controls: {
+      luminance: { value: 72, max: 100 },
+      contrast: { value: 50, max: 100 },
+      volume: { value: 42, max: 100 },
+      mute: { value: 1, max: 1 },
+      input: { value: 8, max: 14 },
+    },
+  });
+  assert.equal(p.text("statusSummary"), "3840×2160 · 144 Hz · HDR 开启");
+  assert.deepEqual(p.elements.fastControls.children.map((row) => row.dataset.id), ["luminance", "volume"]);
+  for (const [index, label] of ["亮度", "音量"].entries()) {
+    const row = p.elements.fastControls.children[index];
+    assert.equal(row.children.length, 3);
+    assert.equal(row.children.some((c) => c.classList.contains("slider-label")), false);
+    assert.equal(row.children[1].type, "range");
+    assert.equal(row.children[1].attributes["aria-label"], label);
+    assert.equal(row.children[2].classList.contains("slider-val"), true);
+  }
+  assert.equal(p.elements.contrastControls.children[0].dataset.id, "contrast");
+  assert.equal(p.text("sumColor"), "对比度 50");
+  assert.equal(p.elements["disc-color"].classList.contains("hidden"), false);
+  assert.deepEqual(p.elements.sourceSeg.children.map((button) => button.textContent), ["USB-C", "切到 DP…"]);
+  assert.equal(p.disclosures[0].attributes["aria-expanded"], "false");
+  p.disclosures[0].listeners.click();
+  assert.equal(p.disclosures[0].attributes["aria-expanded"], "true");
+  assert.equal(p.elements["disc-color"].classList.contains("open"), true);
+});
+
+test("manages existing presets without exposing delete controls by default", async () => {
+  const p = await panel({}, { presets: [{ name: "日常", values: {} }] });
+  assert.equal(p.elements.presetList.children[0].children[0].textContent, "日常");
+  assert.equal(p.elements.presetList.classList.contains("managing"), false);
+  p.elements.managePresetsBtn.listeners.click();
+  assert.equal(p.elements.presetList.classList.contains("managing"), true);
+  assert.equal(p.elements.managePresetsBtn.attributes["aria-pressed"], "true");
+  assert.equal(p.elements.presetMenu.open, false);
+  p.elements.managePresetsBtn.listeners.click();
+  assert.equal(p.elements.presetList.classList.contains("managing"), false);
+});
+
+test("does not imply HDR is off when display status is unavailable", async () => {
+  const p = await panel({});
+  assert.equal(p.text("statusSummary"), "分辨率未知 · 刷新率未知 · HDR 未知");
+});
+
+test("opens preset naming directly from the empty state and restores it on cancel", async () => {
+  const p = await panel({});
+  const save = p.elements.presetList.children[0];
+  save.listeners.click();
+  const input = p.elements.presetList.children[0];
+  assert.equal(input.classList.contains("preset-input"), true);
+  assert.equal(p.elements.presetMenu.open, false);
+  await input.listeners.keydown({ key: "Escape", stopPropagation() {} });
+  assert.equal(p.elements.presetList.children[0].textContent, "＋ 保存当前配置");
+});
+
+test("refreshes the mute icon without adding text or changing the saved volume level", async () => {
+  const controls = { volume: { value: 42, max: 100 }, mute: { value: 0, max: 1 } };
+  const p = await panel({}, { controls });
+  const button = () => p.elements.fastControls.children[0].children.find((c) => c.id === "muteBtn");
+  const slider = () => p.elements.fastControls.children[0].children.find((c) => c.type === "range");
+  assert.equal(p.elements.fastControls.children[0].children.length, 3);
+  assert.equal(button().attributes["aria-pressed"], "true");
+  assert.equal(button().title, "取消静音");
+  assert.equal(slider().value, "42");
+  await p.refresh({ ok: true, controls: { ...controls, mute: { value: 1, max: 1 } } });
+  assert.equal(p.elements.fastControls.children[0].children.length, 3);
+  assert.equal(button().attributes["aria-pressed"], "false");
+  assert.equal(button().title, "静音");
+  assert.equal(slider().value, "42");
+});
+
+test("uses Hisense mute values for both toggle directions and their feedback", async () => {
+  const writes = [];
+  const p = await panel({}, {
+    controls: { volume: { value: 42, max: 100 }, mute: { value: 1, max: 1 } },
+    setValue: async ({ id, value }) => {
+      writes.push({ id, value });
+      return { ok: true, value };
+    },
+  });
+  const row = p.elements.fastControls.children[0];
+  const button = row.children.find((c) => c.id === "muteBtn");
+  const slider = row.children.find((c) => c.type === "range");
+  assert.equal(button.title, "静音");
+  assert.equal(button.attributes["aria-pressed"], "false");
+  assert.equal(button.classList.contains("muted"), false);
+  assert.equal(row.children.length, 3);
+
+  await button.listeners.click();
+  assert.deepEqual(writes, [{ id: "mute", value: 0 }]);
+  assert.equal(button.title, "取消静音");
+  assert.equal(button.attributes["aria-pressed"], "true");
+  assert.equal(button.classList.contains("muted"), true);
+  assert.equal(row.children.length, 3);
+  assert.equal(p.text("toast"), "已静音");
+  assert.equal(slider.value, "42");
+
+  await button.listeners.click();
+  assert.deepEqual(writes, [{ id: "mute", value: 0 }, { id: "mute", value: 1 }]);
+  assert.equal(button.title, "静音");
+  assert.equal(button.attributes["aria-pressed"], "false");
+  assert.equal(button.classList.contains("muted"), false);
+  assert.equal(row.children.length, 3);
+  assert.equal(p.text("toast"), "已取消静音");
+  assert.equal(slider.value, "42");
+});

@@ -6,6 +6,8 @@
     contrast: { label: "对比度" },
     volume: { label: "音量", mute: true },
   };
+  const MUTE_ON = 0;
+  const MUTE_OFF = 1;
   const RGB = [
     ["red", "红"],
     ["green", "绿"],
@@ -16,12 +18,15 @@
     '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="m16 9 5 6M21 9l-5 6"/></svg>';
   const SVG_SOUND =
     '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
+  const SVG_SUN =
+    '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>';
 
-  let S = { ok: false, display: "", error: "", input_label: "", controls: {} };
+  let S = { ok: false, display: "", error: "", input_label: "", controls: {}, status: {} };
   let presets = [];
-  let openDisc = { color: false, advanced: false };
+  let openDisc = { color: false, status: false };
+  let managingPresets = false;
   try {
-    const saved = JSON.parse(localStorage.getItem("g7pro.openDisc") || "null");
+    const saved = JSON.parse(localStorage.getItem("hisense.openDisc") || "null");
     if (saved && typeof saved === "object") openDisc = Object.assign(openDisc, saved);
   } catch (e) {}
 
@@ -68,7 +73,21 @@
     const c = S.controls[id];
     const row = el("div", "slider-row");
     row.dataset.id = id;
-    row.append(el("span", "slider-label", label));
+    if (opts.quick) {
+      row.classList.add("quick-slider");
+      if (opts.mute && S.controls.mute) {
+        row.append(buildMuteButton());
+      } else {
+        const icon = el("span", "control-icon");
+        icon.setAttribute("aria-hidden", "true");
+        icon.title = label;
+        icon.innerHTML = id === "luminance" ? SVG_SUN : SVG_SOUND;
+        row.append(icon);
+      }
+    }
+    if (!opts.quick) {
+      row.append(el("span", "slider-label", label));
+    }
 
     const range = el("input", "slider");
     range.type = "range";
@@ -77,11 +96,14 @@
     range.step = "1";
     range.value = String(c.value);
     range.setAttribute("aria-label", label);
+    range.title = label;
     applyFill(range, c.value, c.max);
 
     const val = el("span", "slider-val", String(c.value));
     row.append(range, val);
-    if (opts.mute && S.controls.mute) row.append(buildMuteButton());
+    if (!opts.quick && opts.mute && S.controls.mute) {
+      row.append(buildMuteButton());
+    }
     if (opts.disabled) {
       range.disabled = true;
       row.classList.add("disabled");
@@ -128,13 +150,13 @@
     b.addEventListener("click", async () => {
       const m = S.controls.mute;
       if (!m) return;
-      const next = m.value === 1 ? 2 : 1;
+      const next = m.value === MUTE_ON ? MUTE_OFF : MUTE_ON;
       const r = await call({ id: "mute", value: next });
       if (r && r.ok) {
         m.value = r.value;
         syncMuteButton(b);
         updateSummaries();
-        toast(r.value === 1 ? "已静音" : "已取消静音");
+        toast(r.value === MUTE_ON ? "已静音" : "已取消静音");
       } else {
         toast((r && r.error) || "切换静音失败", true);
       }
@@ -144,22 +166,20 @@
 
   function syncMuteButton(b) {
     const m = S.controls.mute;
-    const muted = !!(m && m.value === 1);
+    const muted = !!(m && m.value === MUTE_ON);
     b.innerHTML = muted ? SVG_MUTED : SVG_SOUND;
     b.classList.toggle("muted", muted);
     b.title = muted ? "取消静音" : "静音";
     b.setAttribute("aria-label", b.title);
+    b.setAttribute("aria-pressed", String(muted));
   }
 
   function updateSummaries() {
     const c = S.controls;
     const sum = $("sumColor");
-    const rgbTxt =
-      c.red || c.green || c.blue
-        ? "RGB " + [c.red, c.green, c.blue].map((x) => (x ? x.value : "–")).join(" / ")
-        : "";
+    const contrastTxt = c.contrast ? "对比度 " + c.contrast.value : "";
     const ctLabel = c.color_temp ? colorTempState().label : "";
-    sum.textContent = [ctLabel, rgbTxt].filter(Boolean).join(" · ");
+    sum.textContent = [contrastTxt, ctLabel].filter(Boolean).join(" · ");
     const mb = $("muteBtn");
     if (mb) syncMuteButton(mb);
   }
@@ -169,8 +189,6 @@
   const SOURCES = [
     { label: "USB-C", code: 8, known: true },
     { label: "DP", code: 7, known: true },
-    { label: "HDMI 1", known: false },
-    { label: "HDMI 2", known: false },
   ];
 
   let armedSource = null;
@@ -179,6 +197,7 @@
     clearTimeout(armedSource.timer);
     armedSource.btn.textContent = armedSource.label;
     armedSource.btn.classList.remove("arm");
+    $("sourceHint").textContent = "切换后需在 PC 或显示器上切回";
     armedSource = null;
   }
 
@@ -201,10 +220,11 @@
       disarmSource();
       btn.classList.add("arm");
       btn.textContent = "确认切到 " + s.label + "？";
+      $("sourceHint").textContent = "再次点击确认；切换后本机可能失联，需在另一端或 OSD 切回。";
       armedSource = {
         btn,
         code: s.code,
-        label: s.label,
+        label: btn.dataset.label,
         timer: setTimeout(disarmSource, 3500),
       };
       return;
@@ -217,7 +237,7 @@
     const seg = $("sourceSeg");
     const sec = $("sourceSection");
     seg.innerHTML = "";
-    armedSource = null;
+    disarmSource();
     const inp = S.controls.input;
     if (!inp) {
       sec.classList.add("hidden");
@@ -225,7 +245,10 @@
     }
     sec.classList.remove("hidden");
     for (const s of SOURCES) {
-      const b = el("button", "seg-btn", s.label);
+      const current = inp.value === s.code;
+      const label = current ? s.label : "切到 " + s.label + "…";
+      const b = el("button", "seg-btn", label);
+      b.dataset.label = label;
       b.type = "button";
       if (!s.known) {
         b.disabled = true;
@@ -238,7 +261,7 @@
       } else {
         b.title =
           s.code === 7
-            ? "切到 DP（台式机）；切换后本面板会因 DDC 失联关闭，需在 PC 端或 OSD 切回 USB-C"
+            ? "切到 DP；切换后本机可能 DDC 失联，需在 PC 端或 OSD 切回 USB-C"
             : "切到 " + s.label;
         b.addEventListener("click", () => requestSourceSwitch(b, s));
       }
@@ -314,6 +337,9 @@
   }
 
   function renderColor() {
+    const contrast = $("contrastControls");
+    contrast.innerHTML = "";
+    if (S.controls.contrast) contrast.append(makeSliderRow("contrast", META.contrast.label));
     renderColorTemp();
     const ct = S.controls.color_temp;
     // 实测：预设色温档下 RGB 增益只读（写 0x16/18/1A 被忽略），仅「自定义」(12) 可调
@@ -338,7 +364,7 @@
         ? "当前为预设色温档，RGB 增益只读；切到「自定义」后可调"
         : "自定义档下 RGB 增益（0–100）直接写入显示器色彩矩阵";
     }
-    $("disc-color").classList.toggle("hidden", have === 0 && !ct);
+    $("disc-color").classList.toggle("hidden", have === 0 && !ct && !S.controls.contrast);
     updateSummaries();
   }
 
@@ -346,6 +372,7 @@
 
   function renderPresets() {
     const list = $("presetList");
+    list.classList.toggle("managing", managingPresets);
     [...list.children].forEach((c) => {
       if (!c.classList.contains("preset-input")) c.remove();
     });
@@ -360,11 +387,14 @@
       const del = el("button", "preset-del", "×");
       del.type = "button";
       del.title = "删除预设";
+      del.setAttribute("aria-label", "删除预设「" + p.name + "」");
       del.addEventListener("click", async (e) => {
         e.stopPropagation();
         try {
           presets = await invoke("delete_preset", { name: p.name });
-        } catch (e2) {}
+        } catch (e2) {
+          toast(typeof e2 === "string" ? e2 : "删除预设失败", true);
+        }
         renderPresets();
       });
 
@@ -372,6 +402,12 @@
       frag.append(chip);
     }
     list.append(frag);
+    if (!presets.length && !document.querySelector(".preset-input")) {
+      const save = el("button", "preset-empty", "＋ 保存当前配置");
+      save.type = "button";
+      save.addEventListener("click", startSavePreset);
+      list.append(save);
+    }
   }
 
   async function applyPreset(name) {
@@ -391,10 +427,14 @@
   function startSavePreset() {
     if (document.querySelector(".preset-input")) return;
     const addBtn = $("addPresetBtn");
+    $("presetMenu").open = false;
+    const empty = document.querySelector(".preset-empty");
+    if (empty) empty.remove();
     addBtn.classList.add("hidden");
     const inp = el("input", "preset-input");
     inp.type = "text";
     inp.placeholder = "预设名，回车保存";
+    inp.setAttribute("aria-label", "预设名称");
     inp.maxLength = 20;
     $("presetList").append(inp);
     inp.focus();
@@ -405,6 +445,7 @@
       finished = true;
       inp.remove();
       addBtn.classList.remove("hidden");
+      renderPresets();
     };
 
     inp.addEventListener("keydown", async (e) => {
@@ -432,11 +473,41 @@
 
   /* ---------- render ---------- */
 
+  function renderDisplayStatus() {
+    const s = S.status;
+    const enabled = (v) => (v === true ? "已开启" : v === false ? "已关闭" : "未知");
+    const hz = (v) => (Number.isFinite(v) && v > 0 ? Number(v.toFixed(2)) + " Hz" : "未知");
+    $("displayStatusSource").textContent = (s.system_source || "系统") + " + DDC · 只读";
+    $("displayResolution").textContent =
+      Number.isInteger(s.width) && s.width > 0 && Number.isInteger(s.height) && s.height > 0
+        ? s.width + "×" + s.height
+        : "未知";
+    $("displayResolution").title = "显示器接收的输出分辨率，不是 HiDPI 渲染缓冲区或逻辑桌面尺寸";
+    $("displayRefresh").textContent = hz(s.refresh_hz);
+    $("displayRefresh").title = "系统当前设定的刷新率，不是游戏实时帧率";
+    $("displayHdr").textContent = enabled(s.hdr_enabled);
+    $("displayHdr").title = "系统 HDR 输出状态，不是直接读取显示器 OSD 开关";
+    $("displayFreesync").textContent = enabled(s.freesync_enabled);
+    $("displayFreesync").title = s.system_source === "Windows"
+      ? "Windows 暂未接入可靠的 FreeSync 开关读取接口；未知不代表关闭"
+      : "从系统侧宣告的 VRR 能力间接判断；仅 macOS 此机验证与 OSD FreeSync 同步";
+    $("displayDdcRefresh").textContent = hz(s.monitor_refresh_hz);
+    $("displayDdcRefresh").title = "显示器 VCP 0xAE 回报值，可能与系统设定略有差异，不是实时帧率";
+    $("statusSummary").textContent = [
+      $("displayResolution").textContent === "未知" ? "分辨率未知" : $("displayResolution").textContent,
+      $("displayRefresh").textContent === "未知" ? "刷新率未知" : $("displayRefresh").textContent,
+      s.hdr_enabled === true ? "HDR 开启" : s.hdr_enabled === false ? "HDR 关闭" : "HDR 未知",
+    ].join(" · ");
+  }
+
   function applyDiscUI() {
-    for (const k of ["color", "advanced"]) {
+    for (const k of ["color", "status"]) {
       const sec = $("disc-" + k);
       if (sec) sec.classList.toggle("open", !!openDisc[k]);
     }
+    document.querySelectorAll(".disc-head").forEach((btn) => {
+      btn.setAttribute("aria-expanded", String(!!openDisc[btn.dataset.disc]));
+    });
   }
 
   function render() {
@@ -450,6 +521,9 @@
       model.textContent = "未发现显示器";
       status.textContent = "未连接";
       dot.classList.remove("on");
+      $("statusSummary").textContent = "";
+      $("presetMenu").open = false;
+      disarmSource();
       $("stateTitle").textContent = "未发现可控制的外接显示器";
       $("stateMsg").textContent =
         S.error || "请确认显示器已开机，并处于 USB-C 输入（DDC/CI 需在 OSD 中开启）";
@@ -458,19 +532,21 @@
       return;
     }
 
-    model.textContent = S.display || "显示器";
-    status.textContent = (S.input_label || "已连接") + " 输入 · 已连接";
+    model.textContent = "G7 Pro";
+    model.title = S.display || "显示器";
+    status.textContent = "已连接" + (S.input_label ? " · " + S.input_label : "");
     dot.classList.add("on");
     stateBox.classList.add("hidden");
     mainArea.classList.remove("hidden");
 
+    renderDisplayStatus();
     renderSources();
 
     const fast = $("fastControls");
     fast.innerHTML = "";
-    for (const id of ["luminance", "contrast", "volume"]) {
+    for (const id of ["luminance", "volume"]) {
       if (S.controls[id]) {
-        fast.append(makeSliderRow(id, META[id].label, { mute: !!META[id].mute }));
+        fast.append(makeSliderRow(id, META[id].label, { quick: true, mute: !!META[id].mute }));
       }
     }
     renderColor();
@@ -506,6 +582,7 @@
     S.error = (p && p.error) || "";
     S.input_label = (p && p.input_label) || "";
     S.controls = (p && p.controls) || {};
+    S.status = (p && p.status) || {};
     btn.classList.remove("spin");
     render();
   }
@@ -523,7 +600,7 @@
         const k = btn.dataset.disc;
         openDisc[k] = !openDisc[k];
         try {
-          localStorage.setItem("g7pro.openDisc", JSON.stringify(openDisc));
+          localStorage.setItem("hisense.openDisc", JSON.stringify(openDisc));
         } catch (e) {}
         applyDiscUI();
       });
@@ -550,6 +627,19 @@
     $("refreshBtn").addEventListener("click", () => refresh(true));
     $("retryBtn").addEventListener("click", () => refresh(true));
     $("addPresetBtn").addEventListener("click", startSavePreset);
+    $("managePresetsBtn").addEventListener("click", () => {
+      managingPresets = !managingPresets;
+      $("managePresetsBtn").textContent = managingPresets ? "完成管理" : "管理预设";
+      $("managePresetsBtn").setAttribute("aria-pressed", String(managingPresets));
+      $("presetMenu").open = false;
+      renderPresets();
+    });
+    document.addEventListener("click", (e) => {
+      if (!$("presetMenu").contains(e.target)) $("presetMenu").open = false;
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") $("presetMenu").open = false;
+    });
     $("colorTempSelect").addEventListener("change", (e) => {
       const raw = e.target.value;
       if (!raw) return;

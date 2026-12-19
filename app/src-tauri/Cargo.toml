@@ -1,5 +1,5 @@
 [package]
-name = "g7pro-control"
+name = "hisense-monitor-control"
 version = "0.2.1"
 edition = "2021"
 
@@ -10,3 +10,11 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Win32_Devices_Display", "Win32_Graphics_Gdi", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common"] }
+
+[patch.crates-io]
+# Liquid Glass needs clipsToBounds as well as cornerRadius on undecorated windows.
+# Pin the unreleased upstream fix (tauri-apps/window-vibrancy#231).
+window-vibrancy = { git = "https://github.com/tauri-apps/window-vibrancy", rev = "d4c1b5494c5224002826e7755953fc4b461e1024" }

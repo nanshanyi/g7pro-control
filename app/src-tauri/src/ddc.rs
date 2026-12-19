@@ -9,6 +9,22 @@ pub struct ControlOut {
     pub max: i64,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct DisplayStatus {
+    pub system_source: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub refresh_hz: Option<f64>,
+    pub monitor_refresh_hz: Option<f64>,
+    pub hdr_enabled: Option<bool>,
+    pub freesync_enabled: Option<bool>,
+}
+
+#[cfg(target_os = "windows")]
+#[path = "windows_status.rs"]
+mod windows_status;
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ProbeOut {
     pub ok: bool,
@@ -16,6 +32,7 @@ pub struct ProbeOut {
     pub error: String,
     pub input_label: String,
     pub controls: BTreeMap<String, ControlOut>,
+    pub status: DisplayStatus,
 }
 
 impl ProbeOut {
@@ -26,6 +43,7 @@ impl ProbeOut {
             error: msg.into(),
             input_label: String::new(),
             controls: BTreeMap::new(),
+            status: DisplayStatus::default(),
         }
     }
 }
@@ -49,7 +67,7 @@ impl SetOut {
 
 /// 已确认可由这台 27G7S-PRO 控制的项目（id, 上限）。
 /// 上限来自实测：亮度/对比度/RGB 增益 100，音量按 0–100 显示
-/// （固件 max 报 65535），mute 1=静音 2=取消静音，input 当前已知值 8=USB-C，
+/// （固件 max 报 65535），mute 0=静音 1=有声（实测为 0/1，非 MCCS 的 1/2），input 当前已知值 8=USB-C，
 /// color_temp=0x14（固件 max 12，仅接受 5/8/11/12）。
 /// 电源模式 (0xD6) 已移除：关屏可由系统完成，软件也唤不醒已休眠的显示器，风险大于价值。
 /// 黑电平 RGB（0x6C/6E/70）虽实测可写，但对应 OSD 选项不明、属工厂校准级参数，未纳入界面。
@@ -60,7 +78,7 @@ pub const SPECS: [(&str, i64); 9] = [
     ("green", 100),
     ("blue", 100),
     ("volume", 100),
-    ("mute", 2),
+    ("mute", 1),
     ("input", 14),
     ("color_temp", 12),
 ];
@@ -88,43 +106,53 @@ mod imp {
     /// 找不到就报错，绝不退回到其它显示器。
     static TARGET: Mutex<Option<(u32, String)>> = Mutex::new(None);
 
+    #[derive(Clone, Debug)]
+    struct Display {
+        index: u32,
+        name: String,
+        uuid: Option<String>,
+    }
+
     const SYSTEM_PATHS: [&str; 3] = [
         "/opt/homebrew/bin/m1ddc",
         "/usr/local/bin/m1ddc",
         "/usr/bin/m1ddc",
     ];
 
-    fn bin() -> Option<String> {
-        if let Ok(p) = std::env::var("G7PRO_M1DDC") {
-            if Path::new(&p).is_file() {
-                return Some(p);
-            }
-        }
-        // 1) 打包资源：<Resources>/bin/m1ddc
+    fn bundled_bin(name: &str) -> Option<String> {
         if let Some(dir) = super::RESOURCE_DIR.get() {
-            let p = dir.join("bin").join("m1ddc");
+            let p = dir.join("bin").join(name);
             if p.is_file() {
                 return Some(p.to_string_lossy().into_owned());
             }
         }
-        // 2) 从可执行文件位置推：.app/Contents/MacOS/x → ../Resources/bin/m1ddc
         if let Ok(exe) = std::env::current_exe() {
             if let Some(p) = exe
                 .parent()
                 .and_then(|macos| macos.parent())
-                .map(|contents| contents.join("Resources").join("bin").join("m1ddc"))
+                .map(|contents| contents.join("Resources").join("bin").join(name))
             {
                 if p.is_file() {
                     return Some(p.to_string_lossy().into_owned());
                 }
             }
         }
-        // 3) 开发目录：src-tauri/bin/m1ddc（scripts/build-m1ddc.sh 生成）
-        let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("bin").join("m1ddc");
+        let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("bin").join(name);
         if dev.is_file() {
             return Some(dev.to_string_lossy().into_owned());
         }
-        // 4) 系统安装的 m1ddc 兜底
+        None
+    }
+
+    fn bin() -> Option<String> {
+        if let Ok(p) = std::env::var("HISENSE_M1DDC") {
+            if Path::new(&p).is_file() {
+                return Some(p);
+            }
+        }
+        if let Some(p) = bundled_bin("m1ddc") {
+            return Some(p);
+        }
         for p in SYSTEM_PATHS {
             if Path::new(p).is_file() {
                 return Some(p.to_string());
@@ -158,7 +186,7 @@ mod imp {
     }
 
     /// 解析 `m1ddc display list` 的一行，形如 `[1] 27G7S-PRO (UUID…)`。
-    fn parse_display_line(raw: &str) -> Option<(u32, String)> {
+    fn parse_display_line(raw: &str) -> Option<Display> {
         let s = raw.trim();
         if !s.starts_with('[') {
             return None;
@@ -167,15 +195,34 @@ mod imp {
         let idx: u32 = s[1..end].trim().parse().ok()?;
         let rest = s[end + 1..].trim();
         let name = rest.split(" (").next().unwrap_or(rest).trim();
-        let name = if name.is_empty() || name.starts_with("(EDID") || name.contains("not readable") {
+        let name = if name.is_empty() || name.starts_with("(EDID") || name.contains("not readable")
+        {
             format!("显示器 {}", idx)
         } else {
             name.to_string()
         };
-        Some((idx, name))
+        let uuid = rest
+            .rsplit_once(" (")
+            .and_then(|(_, tail)| tail.strip_suffix(')'))
+            .filter(|s| {
+                s.len() == 36
+                    && s.chars().enumerate().all(|(i, c)| {
+                        if [8, 13, 18, 23].contains(&i) {
+                            c == '-'
+                        } else {
+                            c.is_ascii_hexdigit()
+                        }
+                    })
+            })
+            .map(str::to_string);
+        Some(Display {
+            index: idx,
+            name,
+            uuid,
+        })
     }
 
-    fn list_displays(bin: &str) -> Vec<(u32, String)> {
+    fn list_displays(bin: &str) -> Vec<Display> {
         let (code, out, _err) = run(bin, &["display".into(), "list".into()]);
         if code != 0 {
             return Vec::new();
@@ -184,18 +231,34 @@ mod imp {
     }
 
     /// 优先沿用上次目标；否则选第一台 EDID 名称可读的，再退到第一台。
-    fn select_display(disps: &[(u32, String)]) -> Option<(u32, String)> {
+    fn select_display(disps: &[Display]) -> Option<Display> {
         let stored = TARGET.lock().map(|g| g.clone()).unwrap_or(None);
         if let Some((_, ref name)) = stored {
-            if let Some(d) = disps.iter().find(|(_, n)| n == name) {
+            if let Some(d) = disps.iter().find(|d| &d.name == name) {
                 return Some(d.clone());
             }
         }
         disps
             .iter()
-            .find(|(_, n)| !n.starts_with("显示器 "))
+            .find(|d| !d.name.starts_with("显示器 "))
             .or_else(|| disps.first())
             .cloned()
+    }
+
+    fn display_status(display: &Display) -> DisplayStatus {
+        let Some(uuid) = &display.uuid else {
+            return DisplayStatus::default();
+        };
+        let Some(helper) = bundled_bin("display-info") else {
+            return DisplayStatus::default();
+        };
+        let (code, out, _) = run(&helper, std::slice::from_ref(uuid));
+        if code != 0 {
+            return DisplayStatus::default();
+        }
+        let mut status: DisplayStatus = serde_json::from_str(&out).unwrap_or_default();
+        status.system_source = "macOS".into();
+        status
     }
 
     /// 控件 id → m1ddc 命令参数：命名控件直接用名字，新增项走打补丁的 0xNN 十六进制码。
@@ -228,7 +291,11 @@ mod imp {
                 }
             }
             if attempt < 2 {
-                std::thread::sleep(std::time::Duration::from_millis(if attempt == 0 { 120 } else { 350 }));
+                std::thread::sleep(std::time::Duration::from_millis(if attempt == 0 {
+                    120
+                } else {
+                    350
+                }));
             }
         }
         None
@@ -236,12 +303,16 @@ mod imp {
 
     pub fn probe() -> ProbeOut {
         let Some(bin) = bin() else {
-            return ProbeOut::err("未找到 m1ddc（应随应用一起打包；开发环境可 brew install m1ddc）");
+            return ProbeOut::err(
+                "未找到 m1ddc（应随应用一起打包；开发环境可 brew install m1ddc）",
+            );
         };
         let disps = list_displays(&bin);
-        let Some((idx, name)) = select_display(&disps) else {
+        let Some(display) = select_display(&disps) else {
             return ProbeOut::err("未发现外接显示器：请确认显示器已开机，并处于 USB-C 输入");
         };
+        let idx = display.index;
+        let name = display.name.clone();
         if let Ok(mut g) = TARGET.lock() {
             *g = Some((idx, name.clone()));
         }
@@ -263,12 +334,17 @@ mod imp {
             Some(v) => format!("输入码 {}", v),
             None => String::new(),
         };
+        let mut status = display_status(&display);
+        status.monitor_refresh_hz = get_control(&bin, idx, "0xAE")
+            .filter(|v| *v > 0 && *v < 65535)
+            .map(|v| v as f64 / 100.0);
         ProbeOut {
             ok: true,
             display: name,
             error: String::new(),
             input_label,
             controls,
+            status,
         }
     }
 
@@ -285,9 +361,10 @@ mod imp {
         };
         // 每次调用都重新列举，按名称定位到同一台显示器（序号可能随枚举变化）
         let disps = list_displays(&bin);
-        let Some((idx, _)) = disps.iter().find(|(_, n)| *n == target_name).cloned() else {
+        let Some(display) = disps.iter().find(|d| d.name == target_name) else {
             return SetOut::fail(format!("目标显示器「{}」未连接，已取消写入", target_name));
         };
+        let idx = display.index;
         let val = value.clamp(0, max);
         let args = vec![
             "display".to_string(),
@@ -319,6 +396,26 @@ mod imp {
             ok: true,
             value: rb,
             error: String::new(),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn status_identity_uses_only_a_valid_uuid_from_the_selected_display() {
+            let display =
+                parse_display_line("[2] 27G7S-PRO (12345678-1234-ABCD-9876-1234567890AB)").unwrap();
+            assert_eq!(display.index, 2);
+            assert_eq!(display.name, "27G7S-PRO");
+            assert_eq!(
+                display.uuid.as_deref(),
+                Some("12345678-1234-ABCD-9876-1234567890AB")
+            );
+            for line in ["[1] 27G7S-PRO", "[1] 27G7S-PRO (unavailable)"] {
+                assert!(parse_display_line(line).unwrap().uuid.is_none());
+            }
         }
     }
 }
@@ -360,6 +457,11 @@ mod imp {
         desc: [u16; 128],
     }
 
+    struct Monitor {
+        physical: PhysicalMonitor,
+        logical: Option<Hmonitor>,
+    }
+
     #[link(name = "user32")]
     extern "system" {
         fn EnumDisplayMonitors(
@@ -397,7 +499,7 @@ mod imp {
         1
     }
 
-    fn monitors() -> Vec<PhysicalMonitor> {
+    fn monitors() -> Vec<Monitor> {
         let mut hmons: Vec<Hmonitor> = Vec::new();
         unsafe {
             EnumDisplayMonitors(
@@ -407,7 +509,7 @@ mod imp {
                 &mut hmons as *mut Vec<Hmonitor> as Lparam,
             );
         }
-        let mut out: Vec<PhysicalMonitor> = Vec::new();
+        let mut out: Vec<Monitor> = Vec::new();
         for hm in hmons {
             unsafe {
                 let mut n: u32 = 0;
@@ -421,7 +523,10 @@ mod imp {
                     })
                     .collect();
                 if GetPhysicalMonitorsFromHMONITOR(hm, n, arr.as_mut_ptr()) != 0 {
-                    out.extend(arr);
+                    out.extend(arr.into_iter().map(|physical| Monitor {
+                        physical,
+                        logical: (n == 1).then_some(hm),
+                    }));
                 }
             }
         }
@@ -449,10 +554,10 @@ mod imp {
         }
     }
 
-    fn destroy_all(mons: &[PhysicalMonitor]) {
+    fn destroy_all(mons: &[Monitor]) {
         for m in mons {
             unsafe {
-                DestroyPhysicalMonitor(m.h);
+                DestroyPhysicalMonitor(m.physical.h);
             }
         }
     }
@@ -462,14 +567,14 @@ mod imp {
         if mons.is_empty() {
             return ProbeOut::err("未发现显示器：请确认显示器已开机，并以 HDMI / DP 直连显卡");
         }
-        let mut found: Option<(usize, String, BTreeMap<String, ControlOut>)> = None;
+        let mut found = None;
         for (i, m) in mons.iter().enumerate() {
-            if get_vcp(m.h, 0x10).is_none() {
+            if get_vcp(m.physical.h, 0x10).is_none() {
                 continue;
             }
             let mut controls = BTreeMap::new();
             for (id, code) in VCP {
-                let Some((cur, _firmware_max)) = get_vcp(m.h, code) else {
+                let Some((cur, _firmware_max)) = get_vcp(m.physical.h, code) else {
                     continue;
                 };
                 let max = spec_max(id).unwrap_or(100).max(1);
@@ -482,13 +587,24 @@ mod imp {
                 );
             }
             if !controls.is_empty() {
-                found = Some((i, desc_of(m), controls));
+                let mut status = m
+                    .logical
+                    .map(super::windows_status::read)
+                    .unwrap_or_else(|| DisplayStatus {
+                        system_source: "Windows".into(),
+                        ..Default::default()
+                    });
+                status.monitor_refresh_hz = get_vcp(m.physical.h, 0xAE)
+                    .map(|(value, _)| value)
+                    .filter(|value| *value > 0 && *value < 65535)
+                    .map(|value| value as f64 / 100.0);
+                found = Some((i, desc_of(&m.physical), controls, status));
                 break;
             }
         }
         destroy_all(&mons);
         match found {
-            Some((ord, name, controls)) => {
+            Some((ord, name, controls, status)) => {
                 if let Ok(mut g) = TARGET.lock() {
                     *g = Some((name.clone(), ord));
                 }
@@ -503,6 +619,7 @@ mod imp {
                     error: String::new(),
                     input_label,
                     controls,
+                    status,
                 }
             }
             None => ProbeOut::err("未读到任何可控项：请确认显示器已开启 DDC/CI"),
@@ -526,7 +643,7 @@ mod imp {
         let matches: Vec<usize> = mons
             .iter()
             .enumerate()
-            .filter(|(_, m)| desc_of(m) == target_name)
+            .filter(|(_, m)| desc_of(&m.physical) == target_name)
             .map(|(i, _)| i)
             .collect();
         let pick = if matches.contains(&ord) {
@@ -538,12 +655,16 @@ mod imp {
             destroy_all(&mons);
             return SetOut::fail(format!("目标显示器「{}」未连接，已取消写入", target_name));
         };
-        let ok = unsafe { SetVCPFeature(mons[i].h, code, val) };
-        let mut rb = get_vcp(mons[i].h, code).map(|(cur, _)| cur).unwrap_or(val as i64);
+        let ok = unsafe { SetVCPFeature(mons[i].physical.h, code, val) };
+        let mut rb = get_vcp(mons[i].physical.h, code)
+            .map(|(cur, _)| cur)
+            .unwrap_or(val as i64);
         if ok != 0 && rb != val as i64 {
             // 与 macOS 相同：写后读回不一致时补写一次
-            unsafe { SetVCPFeature(mons[i].h, code, val) };
-            rb = get_vcp(mons[i].h, code).map(|(cur, _)| cur).unwrap_or(rb);
+            unsafe { SetVCPFeature(mons[i].physical.h, code, val) };
+            rb = get_vcp(mons[i].physical.h, code)
+                .map(|(cur, _)| cur)
+                .unwrap_or(rb);
         }
         destroy_all(&mons);
         if ok != 0 {

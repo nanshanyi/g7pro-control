@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>G7Pro 控制</title>
+  <title>Hisense Monitor Control</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -13,10 +13,11 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
       </div>
       <div class="head-text">
-        <div class="model" id="modelName">—</div>
+        <div class="model" id="modelName">G7 Pro</div>
         <div class="sub"><span class="dot" id="statusDot"></span><span id="statusText">连接中…</span></div>
+        <div class="status-summary" id="statusSummary"></div>
       </div>
-      <button class="icon-btn" id="refreshBtn" title="刷新" type="button">
+      <button class="icon-btn" id="refreshBtn" title="刷新" aria-label="刷新显示器状态" type="button">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.4"/><path d="M20 5v6h-6"/></svg>
       </button>
     </header>
@@ -28,24 +29,39 @@
     </div>
 
     <div id="mainArea" class="hidden">
+      <section class="section fast-controls" id="fastControls" aria-label="常用控制"></section>
+
       <section class="section" id="sourceSection">
         <div class="section-label">信号源</div>
         <div class="seg" id="sourceSeg"></div>
+        <div class="hint source-hint" id="sourceHint">切换后需在 PC 或显示器上切回</div>
       </section>
 
-      <section class="section" id="fastControls"></section>
-
-      <div class="divider"></div>
+      <section class="section presets" aria-label="预设">
+        <div class="section-heading">
+          <div class="section-label">预设</div>
+          <details class="preset-menu" id="presetMenu">
+            <summary class="icon-btn" aria-label="管理预设" title="管理预设">⋯</summary>
+            <div class="preset-actions">
+              <button id="addPresetBtn" type="button">保存当前配置…</button>
+              <button id="managePresetsBtn" type="button" aria-pressed="false">管理预设</button>
+            </div>
+          </details>
+        </div>
+        <div class="preset-list" id="presetList"></div>
+      </section>
 
       <section class="disc" id="disc-color">
-        <button class="disc-head" data-disc="color" type="button">
-          <svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-          <span class="disc-title">色彩</span>
+        <button class="disc-head" data-disc="color" type="button" aria-expanded="false" aria-controls="colorBody">
+          <svg class="disc-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1.4-3.4 1.7 1.7 0 0 1 1.2-2.9H17a4 4 0 0 0 4-4C21 6.4 17 3 12 3Z"/><circle cx="7.5" cy="10" r=".7"/><circle cx="11" cy="7" r=".7"/><circle cx="15.5" cy="8" r=".7"/></svg>
+          <span class="disc-title">画质与色彩</span>
           <span class="disc-sum" id="sumColor"></span>
+          <svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </button>
-        <div class="disc-body">
+        <div class="disc-body" id="colorBody">
+          <div id="contrastControls"></div>
           <div class="ct-row" id="colorTempRow">
-            <span class="ct-label">色温预设 <span class="mono-muted">0x14</span></span>
+            <span class="ct-label">色温预设</span>
             <select class="ct-select" id="colorTempSelect" aria-label="色温预设"></select>
           </div>
           <div id="rgbRows"></div>
@@ -53,29 +69,28 @@
         </div>
       </section>
 
-      <div class="divider"></div>
-
-      <section class="disc" id="disc-advanced">
-        <button class="disc-head" data-disc="advanced" type="button">
-          <svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
-          <span class="disc-title">高级</span>
-          <span class="disc-sum">原始 VCP · 待接入</span>
+      <section class="disc" id="disc-status">
+        <button class="disc-head" data-disc="status" type="button" aria-expanded="false" aria-controls="statusBody">
+          <svg class="disc-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+          <span class="disc-title">显示详情</span>
+          <span class="disc-sum">HDR · FreeSync</span>
+          <svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
         </button>
-        <div class="disc-body">
-          <div class="hint">原始 VCP / 厂商私有码：待 capabilities 接入后开放</div>
+        <div class="disc-body" id="statusBody">
+          <div class="detail-source mono-muted" id="displayStatusSource">系统 + DDC · 只读</div>
+          <dl class="display-status">
+            <div><dt>系统分辨率</dt><dd id="displayResolution">未知</dd></div>
+            <div><dt>系统刷新率</dt><dd id="displayRefresh">未知</dd></div>
+            <div><dt>系统 HDR</dt><dd id="displayHdr">未知</dd></div>
+            <div><dt>FreeSync</dt><dd id="displayFreesync">未知</dd></div>
+            <div><dt>DDC 回报</dt><dd id="displayDdcRefresh">未知</dd></div>
+          </dl>
+          <div class="hint">系统状态非 OSD 直读；DDC 回报来自显示器，不代表实时帧率。</div>
         </div>
       </section>
-
-      <div class="divider"></div>
-
-      <footer class="footer">
-        <span class="footer-label">预设</span>
-        <div class="preset-list" id="presetList"></div>
-        <button class="chip-ghost" id="addPresetBtn" type="button">+ 保存</button>
-      </footer>
     </div>
 
-    <div id="toast" class="toast hidden"></div>
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </div>
   <script src="app.js"></script>
 </body>

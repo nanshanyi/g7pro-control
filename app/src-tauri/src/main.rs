@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -15,14 +15,8 @@ mod ddc;
 /// 托盘图标：32x32 黑色 alpha 模板图（RGBA，由 scripts/make-icons.swift 生成）
 const TRAY_RGBA: &[u8] = include_bytes!("../icons/tray.rgba");
 
-static SHOWN_AT_MS: AtomicU64 = AtomicU64::new(0);
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
+static PANEL_GENERATION: AtomicU64 = AtomicU64::new(0);
+static TRAY_MOUSE_DOWN: AtomicBool = AtomicBool::new(false);
 
 #[tauri::command]
 async fn probe() -> ddc::ProbeOut {
@@ -36,7 +30,25 @@ async fn set_value(id: String, value: i64) -> ddc::SetOut {
 
 #[tauri::command]
 fn hide_panel(window: WebviewWindow) {
+    PANEL_GENERATION.fetch_add(1, Ordering::SeqCst);
     let _ = window.hide();
+}
+
+fn hide_panel_if_unfocused(window: WebviewWindow) {
+    let generation = PANEL_GENERATION.load(Ordering::SeqCst);
+    // 失焦可能先于同一次托盘点击到达，等点击处理完后再确认是否仍需隐藏。
+    tauri::async_runtime::spawn_blocking(move || {
+        std::thread::sleep(std::time::Duration::from_millis(75));
+        let app = window.app_handle().clone();
+        let _ = app.run_on_main_thread(move || {
+            if PANEL_GENERATION.load(Ordering::SeqCst) == generation
+                && !TRAY_MOUSE_DOWN.load(Ordering::SeqCst)
+                && !window.is_focused().unwrap_or(true)
+            {
+                let _ = window.hide();
+            }
+        });
+    });
 }
 
 #[tauri::command]
@@ -121,7 +133,10 @@ async fn save_preset(app: AppHandle, name: String) -> Result<Vec<Preset>, String
 async fn apply_preset(app: AppHandle, name: String) -> Result<Vec<ddc::SetOut>, String> {
     let path = presets_path(&app);
     let presets = read_presets(&path);
-    let preset = presets.iter().find(|p| p.name == name).ok_or("预设不存在")?;
+    let preset = presets
+        .iter()
+        .find(|p| p.name == name)
+        .ok_or("预设不存在")?;
     let mut results = Vec::new();
     for id in PRESET_IDS {
         if let Some(v) = preset.values.get(id) {
@@ -144,6 +159,7 @@ fn toggle_panel(app: &AppHandle, pos: PhysicalPosition<f64>) {
     let Some(win) = app.get_webview_window("main") else {
         return;
     };
+    PANEL_GENERATION.fetch_add(1, Ordering::SeqCst);
     if win.is_visible().unwrap_or(false) {
         let _ = win.hide();
         return;
@@ -199,7 +215,6 @@ fn toggle_panel(app: &AppHandle, pos: PhysicalPosition<f64>) {
         y = y.clamp(min_y, max_y);
     }
     let _ = win.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
-    SHOWN_AT_MS.store(now_ms(), Ordering::Relaxed);
     let _ = win.show();
     let _ = win.set_focus();
 }
@@ -235,14 +250,14 @@ fn main() {
                 ddc::set_resource_dir(dir);
             }
 
-            let quit = MenuItem::with_id(app, "quit", "退出 G7Pro 控制", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "退出 Hisense Monitor Control", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&quit])?;
 
             let tray_icon = tauri::image::Image::new_owned(TRAY_RGBA.to_vec(), 32, 32);
 
             TrayIconBuilder::with_id("tray")
                 .icon_templated(tray_icon)
-                .tooltip("G7Pro 控制")
+                .tooltip("Hisense Monitor Control")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| {
@@ -250,27 +265,43 @@ fn main() {
                         app.exit(0);
                     }
                 })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
+                .on_tray_icon_event(|tray, event| match event {
+                    TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Down,
+                        ..
+                    } => {
+                        PANEL_GENERATION.fetch_add(1, Ordering::SeqCst);
+                        TRAY_MOUSE_DOWN.store(true, Ordering::SeqCst);
+                    }
+                    TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
                         position,
                         ..
-                    } = event
-                    {
+                    } => {
+                        TRAY_MOUSE_DOWN.store(false, Ordering::SeqCst);
                         toggle_panel(tray.app_handle(), position);
                     }
+                    TrayIconEvent::Leave { .. }
+                        if TRAY_MOUSE_DOWN.swap(false, Ordering::SeqCst) =>
+                    {
+                        if let Some(win) = tray.app_handle().get_webview_window("main") {
+                            hide_panel_if_unfocused(win);
+                        }
+                    }
+                    _ => {}
                 })
                 .build(app)?;
 
             if let Some(win) = app.get_webview_window("main") {
                 let w = win.clone();
-                win.on_window_event(move |event| {
-                    if let tauri::WindowEvent::Focused(false) = event {
-                        if now_ms().saturating_sub(SHOWN_AT_MS.load(Ordering::Relaxed)) > 250 {
-                            let _ = w.hide();
-                        }
+                win.on_window_event(move |event| match event {
+                    tauri::WindowEvent::Focused(true) => {
+                        PANEL_GENERATION.fetch_add(1, Ordering::SeqCst);
                     }
+                    tauri::WindowEvent::Focused(false) => hide_panel_if_unfocused(w.clone()),
+                    _ => {}
                 });
             }
 

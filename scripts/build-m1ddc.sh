@@ -15,3 +15,8 @@ mkdir -p "$ROOT/app/src-tauri/bin"
 cp "$ROOT/vendor/m1ddc/m1ddc" "$ROOT/app/src-tauri/bin/m1ddc"
 chmod 755 "$ROOT/app/src-tauri/bin/m1ddc"
 echo "build-m1ddc: -> $ROOT/app/src-tauri/bin/m1ddc"
+
+xcrun clang -Wall -Wextra -Werror -fmodules -fobjc-arc \
+  -framework Foundation -framework CoreGraphics -framework IOKit \
+  "$ROOT/scripts/display-info.m" -o "$ROOT/app/src-tauri/bin/display-info"
+echo "build-m1ddc: -> $ROOT/app/src-tauri/bin/display-info"
