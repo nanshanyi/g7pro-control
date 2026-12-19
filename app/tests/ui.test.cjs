@@ -346,11 +346,10 @@ test("clears stale status on refresh without hiding working DDC controls", async
   assert.equal(p.text("statusSummary"), "");
 });
 
-test("keeps daily controls on the home panel and contrast in the color disclosure", async () => {
+test("keeps daily controls on the home panel and hides the empty color disclosure", async () => {
   const p = await panel({ width: 3840, height: 2160, refresh_hz: 144, hdr_enabled: true }, {
     controls: {
       luminance: { value: 72, max: 100 },
-      contrast: { value: 50, max: 100 },
       volume: { value: 42, max: 100 },
       mute: { value: 1, max: 1 },
       input: { value: 8, max: 14 },
@@ -366,9 +365,8 @@ test("keeps daily controls on the home panel and contrast in the color disclosur
     assert.equal(row.children[1].attributes["aria-label"], label);
     assert.equal(row.children[2].classList.contains("slider-val"), true);
   }
-  assert.equal(p.elements.contrastControls.children[0].dataset.id, "contrast");
-  assert.equal(p.text("sumColor"), "对比度 50");
-  assert.equal(p.elements["disc-color"].classList.contains("hidden"), false);
+  assert.equal(p.text("sumColor"), "");
+  assert.equal(p.elements["disc-color"].classList.contains("hidden"), true);
   assert.deepEqual(p.elements.sourceSeg.children.map((button) => button.textContent), ["USB-C", "DP", "HDMI 1", "HDMI 2"]);
   assert.equal(p.disclosures[0].attributes["aria-expanded"], "false");
   p.disclosures[0].listeners.click();

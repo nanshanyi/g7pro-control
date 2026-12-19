@@ -66,15 +66,15 @@ impl SetOut {
 }
 
 /// 已确认可由这台 27G7S-PRO 控制的项目（id, 上限）。
-/// 上限来自实测：亮度/对比度/RGB 增益 100，音量按 0–100 显示
+/// 上限来自实测：亮度/RGB 增益 100，音量按 0–100 显示
 /// （固件 max 报 65535），mute 0=静音 1=有声（实测为 0/1，非 MCCS 的 1/2），
 /// input 实测 8=USB-C、7=DP、5=HDMI 1、6=HDMI 2，
 /// color_temp=0x14（固件 max 12，仅接受 5/8/11/12）。
 /// 电源模式 (0xD6) 已移除：关屏可由系统完成，软件也唤不醒已休眠的显示器，风险大于价值。
+/// 对比度 (0x12) 可读但写入被固件忽略（OSD 改 60 后回读 60，DDC 写 40–100 均不变），不纳入。
 /// 黑电平 RGB（0x6C/6E/70）虽实测可写，但对应 OSD 选项不明、属工厂校准级参数，未纳入界面。
-pub const SPECS: [(&str, i64); 9] = [
+pub const SPECS: [(&str, i64); 8] = [
     ("luminance", 100),
-    ("contrast", 100),
     ("red", 100),
     ("green", 100),
     ("blue", 100),
@@ -469,9 +469,8 @@ mod imp {
 mod imp {
     use super::*;
 
-    const VCP: [(&str, u8); 9] = [
+    const VCP: [(&str, u8); 8] = [
         ("luminance", 0x10),
-        ("contrast", 0x12),
         ("red", 0x16),
         ("green", 0x18),
         ("blue", 0x1A),

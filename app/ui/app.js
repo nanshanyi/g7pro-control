@@ -13,7 +13,6 @@
 
   const META = {
     luminance: { label: "亮度" },
-    contrast: { label: "对比度" },
     volume: { label: "音量", mute: true },
   };
   const MUTE_ON = 0;
@@ -185,9 +184,8 @@
   function updateSummaries() {
     const c = S.controls;
     const sum = $("sumColor");
-    const contrastTxt = c.contrast ? "对比度 " + c.contrast.value : "";
     const ctLabel = c.color_temp ? colorTempState().label : "";
-    sum.textContent = [contrastTxt, ctLabel].filter(Boolean).join(" · ");
+    sum.textContent = ctLabel;
     const mb = $("muteBtn");
     if (mb) syncMuteButton(mb);
     syncKelvin();
@@ -475,9 +473,6 @@
   }
 
   function renderColor() {
-    const contrast = $("contrastControls");
-    contrast.innerHTML = "";
-    if (S.controls.contrast) contrast.append(makeSliderRow("contrast", META.contrast.label));
     renderColorTemp();
     const ct = S.controls.color_temp;
     // 实测：预设色温档下 RGB 增益只读（写 0x16/18/1A 被忽略），仅「自定义」(12) 可调
@@ -502,7 +497,7 @@
         ? "预设色温档下 RGB 增益只读；拖动 K 滑块会自动切到「自定义」并写入 RGB"
         : "自定义档：K 值按 RGB 增益换算（6500K = 30/30/30，下限 30），也可直接调 RGB";
     }
-    $("disc-color").classList.toggle("hidden", have === 0 && !ct && !S.controls.contrast);
+    $("disc-color").classList.toggle("hidden", have === 0 && !ct);
     updateSummaries();
   }
 
