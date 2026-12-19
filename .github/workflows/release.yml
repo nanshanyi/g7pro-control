@@ -1,0 +1,166 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Stable version tag (defaults to the app version)'
+        type: string
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.release.outputs.result }}
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/github-script@v7
+        id: release
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const readJson = (path) => JSON.parse(fs.readFileSync(path, 'utf8'));
+            const version = readJson('app/package.json').version;
+            const lock = readJson('app/package-lock.json');
+            const cargo = fs.readFileSync('app/src-tauri/Cargo.toml', 'utf8')
+              .match(/^\[package\][\s\S]*?^version\s*=\s*"([^"]+)"/m)?.[1];
+            const cargoLock = fs.readFileSync('app/src-tauri/Cargo.lock', 'utf8')
+              .match(/\[\[package\]\]\nname = "hisense-monitor-control"\nversion = "([^"]+)"/)?.[1];
+            if (![readJson('app/src-tauri/tauri.conf.json').version, lock.version,
+                  lock.packages[''].version, cargo, cargoLock].every((value) => value === version)) {
+              throw new Error('App, Tauri, Cargo and lockfile versions must match');
+            }
+            const tag = process.env.INPUT_TAG ||
+              (context.ref.startsWith('refs/tags/') ? context.ref.slice(10) : `v${version}`);
+            if (!/^v\d+\.\d+\.\d+$/.test(tag) || tag !== `v${version}`) {
+              throw new Error(`Expected stable tag v${version}, received ${tag}`);
+            }
+            try {
+              const commit = await github.rest.repos.getCommit({ ...context.repo, ref: tag });
+              if (commit.data.sha !== context.sha) throw new Error('Tag does not point to the build commit');
+            } catch (error) {
+              if (error.status !== 404) throw error;
+            }
+            const releases = await github.paginate(github.rest.repos.listReleases, context.repo);
+            let release = releases.find((item) => item.tag_name === tag);
+            if (release && !release.draft) throw new Error('Refusing to overwrite a published release');
+            if (release) {
+              release = (await github.rest.repos.updateRelease({
+                ...context.repo, release_id: release.id, target_commitish: context.sha,
+              })).data;
+            } else {
+              release = (await github.rest.repos.createRelease({
+                ...context.repo, tag_name: tag, target_commitish: context.sha,
+                name: `Hisense Monitor Control ${tag}`, draft: true, prerelease: false,
+                generate_release_notes: true,
+              })).data;
+            }
+            core.setOutput('tag', tag);
+            core.setOutput('version', version);
+            return release.id;
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install dependencies
+        working-directory: app
+        run: npm ci
+      - name: Test shared UI
+        working-directory: app
+        run: npm test
+      - name: Check and test native code
+        working-directory: app/src-tauri
+        run: |
+          cargo fmt -- --check
+          cargo test --locked
+      - name: Build signed installers and update metadata
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        with:
+          projectPath: app
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          tagName: ${{ needs.prepare.outputs.tag }}
+          releaseDraft: true
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true
+          args: --target ${{ matrix.target }}
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        env:
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+        with:
+          script: |
+            const releaseId = Number(process.env.RELEASE_ID);
+            const release = (await github.rest.repos.getRelease({
+              ...context.repo, release_id: releaseId,
+            })).data;
+            if (!release.draft || release.prerelease) throw new Error('Expected a stable draft release');
+            const assets = await github.paginate(github.rest.repos.listReleaseAssets, {
+              ...context.repo, release_id: releaseId,
+            });
+            const index = assets.find((asset) => asset.name === 'latest.json');
+            if (!index) throw new Error('Missing latest.json');
+            const response = await github.rest.repos.getReleaseAsset({
+              ...context.repo, asset_id: index.id, headers: { accept: 'application/octet-stream' },
+            });
+            const metadata = response.data?.platforms ? response.data :
+              JSON.parse(Buffer.from(response.data).toString('utf8'));
+            if (metadata.version !== process.env.APP_VERSION) throw new Error('Update version mismatch');
+            for (const target of ['darwin-aarch64', 'windows-x86_64']) {
+              const entry = metadata.platforms?.[target];
+              if (!entry || typeof entry.signature !== 'string' || !entry.signature.trim() ||
+                  typeof entry.url !== 'string' || new URL(entry.url).protocol !== 'https:') {
+                throw new Error(`Missing signed HTTPS update for ${target}`);
+              }
+              const artifact = assets.find((asset) => asset.browser_download_url === entry.url ||
+                `https://api.github.com/repos/${context.repo.owner}/${context.repo.repo}/releases/assets/${asset.id}` === entry.url);
+              const suffix = target.startsWith('darwin') ? '.app.tar.gz' : '-setup.exe';
+              if (!artifact || artifact.size <= 0 || !artifact.name.endsWith(suffix)) {
+                throw new Error(`Update artifact missing or invalid for ${target}`);
+              }
+            }
+            await github.rest.repos.updateRelease({
+              ...context.repo, release_id: releaseId, draft: false, make_latest: 'true',
+            });
+            core.notice(`Published ${release.html_url}`);

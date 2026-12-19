@@ -256,6 +256,9 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb { outline: 2px so
 .setting-switch:disabled { opacity: 0.5; cursor: default; }
 .setting-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .panel-settings .hint { margin-top: 5px; }
+.update-row { margin-top: 12px; cursor: default; }
+.update-row .btn { padding: 4px 8px; font-size: 10px; }
+.update-row .btn:disabled { opacity: 0.5; cursor: wait; }
 .state-box { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 12px 24px 24px; text-align: center; }
 .state-title { font-size: 13px; font-weight: 550; }
 .state-msg { color: var(--muted-fg); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }

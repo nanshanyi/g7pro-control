@@ -10,6 +10,7 @@ if [ "$(uname -s)" != "Darwin" ]; then
 fi
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+sh "$ROOT/scripts/build-app-icons.sh"
 make -C "$ROOT/vendor/m1ddc" binary
 mkdir -p "$ROOT/app/src-tauri/bin"
 cp "$ROOT/vendor/m1ddc/m1ddc" "$ROOT/app/src-tauri/bin/m1ddc"

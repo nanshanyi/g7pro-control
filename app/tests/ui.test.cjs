@@ -10,6 +10,7 @@ class Element {
     this.children = [];
     this.listeners = {};
     this.textContent = "";
+    this.inert = false;
     this.dataset = {};
     this.attributes = {};
     this.style = { setProperty() {} };
@@ -43,7 +44,9 @@ async function panel(status, options = {}) {
   const html = readFileSync(join(UI, "index.html"), "utf8");
   const elements = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map((m) => [m[1], new Element()]));
   const listeners = {};
-  let probe = { ok: true, display: "27G7S-PRO", controls: options.controls || {}, status };
+  let probe = options.initialProbe || { ok: true, display: "27G7S-PRO", controls: options.controls || {}, status };
+  const intervals = [];
+  const windowListeners = {};
   const disclosures = ["color", "status"].map((key) => {
     const button = new Element();
     button.dataset.disc = key;
@@ -66,20 +69,29 @@ async function panel(status, options = {}) {
   const window = {
     __TAURI__: { core: { invoke: async (name, args) =>
       name === "platform" ? options.platform || "macos"
+        : name === "app_version" ? options.version || "0.2.2"
+        : name === "check_update" ? options.checkUpdate ? options.checkUpdate() : { version: null, release_available: true }
+        : name === "download_update" ? options.downloadUpdate && options.downloadUpdate(args)
+        : name === "install_update" ? options.installUpdate && options.installUpdate(args)
         : name === "autostart_status" ? options.autostart || false
         : name === "set_autostart" ? options.setAutostart ? options.setAutostart(args) : args.enabled
         : name === "probe" ? probe : name === "list_presets" ? options.presets || []
         : name === "set_value" && options.setValue ? options.setValue(args) : [] } },
-    addEventListener: () => {},
+    setInterval: (callback, delay) => { intervals.push({ callback, delay }); },
+    addEventListener: (name, callback) => { (windowListeners[name] ||= []).push(callback); },
   };
   vm.runInNewContext(readFileSync(join(UI, "app.js"), "utf8"), {
     window, document, localStorage: { getItem: () => null, setItem() {} }, setTimeout, clearTimeout,
+    Date: options.clock || Date,
   });
+  if (options.onReady) options.onReady(elements);
   await listeners.DOMContentLoaded();
   return {
     text: (id) => elements[id].textContent,
     elements,
     disclosures,
+    intervals,
+    windowListeners,
     root: document.documentElement,
     refresh: async (next) => {
       probe = next;
@@ -98,6 +110,147 @@ test("shows the detected monitor name and updates it on refresh", async () => {
   assert.equal(p.text("modelName"), "显示器");
   await p.refresh({ ok: false });
   assert.equal(p.text("modelName"), "未发现显示器");
+});
+
+test("checks updates automatically without a monitor and distinguishes an unavailable release", async () => {
+  let checks = 0;
+  const p = await panel({}, {
+    initialProbe: { ok: false },
+    version: "1.2.3",
+    checkUpdate: () => {
+      checks++;
+      return { version: null, release_available: checks > 1 };
+    },
+  });
+  assert.equal(p.text("modelName"), "未发现显示器");
+  assert.equal(p.text("updateHint"), "v1.2.3 · 暂无更新信息");
+  assert.equal(p.elements.updateCheckBtn.disabled, false);
+  assert.equal(p.elements.panel.inert, false);
+  await p.intervals[0].callback();
+  assert.equal(checks, 2);
+  assert.equal(p.text("updateHint"), "v1.2.3 · 已是最新版本");
+});
+
+test("coalesces manual and automatic checks while a check is running", async () => {
+  let releaseCheck, notifyStarted, elements;
+  let checks = 0;
+  const started = new Promise((resolve) => { notifyStarted = resolve; });
+  const pending = new Promise((resolve) => { releaseCheck = resolve; });
+  const loading = panel({}, {
+    onReady: (value) => { elements = value; },
+    checkUpdate: () => { checks++; notifyStarted(); return pending; },
+  });
+  await started;
+  assert.equal(elements.updateCheckBtn.disabled, true);
+  await elements.updateCheckBtn.listeners.click();
+  assert.equal(checks, 1);
+  releaseCheck({ version: null, release_available: true });
+  const p = await loading;
+  assert.equal(p.elements.updateCheckBtn.disabled, false);
+});
+
+test("keeps controls usable during download and drains queued and active writes before installation", async () => {
+  let elements, releaseWrite, notifyWrite;
+  const events = [];
+  const writeStarted = new Promise((resolve) => { notifyWrite = resolve; });
+  const writeResult = new Promise((resolve) => { releaseWrite = resolve; });
+  const loading = panel({}, {
+    controls: { luminance: { value: 50, max: 100 } },
+    onReady: (value) => { elements = value; },
+    checkUpdate: () => ({ version: "0.2.3", release_available: true }),
+    downloadUpdate: ({ version }) => {
+      events.push("download:" + version);
+      assert.equal(elements.panel.inert, false);
+      const slider = elements.fastControls.children[0].children.find((c) => c.type === "range");
+      slider.value = "88";
+      slider.listeners.input();
+    },
+    setValue: (args) => { events.push("write:" + args.value); notifyWrite(); return writeResult; },
+    installUpdate: ({ version }) => {
+      assert.equal(elements.panel.inert, true);
+      events.push("install:" + version);
+    },
+  });
+  await writeStarted;
+  assert.equal(elements.panel.inert, true);
+  assert.match(elements.updateHint.textContent, /等待当前操作完成/);
+  assert.deepEqual(events, ["download:0.2.3", "write:88"]);
+  releaseWrite({ ok: true, value: 88 });
+  const p = await loading;
+  assert.deepEqual(events, ["download:0.2.3", "write:88", "install:0.2.3"]);
+  assert.match(p.text("updateHint"), /正在重启/);
+  await p.elements.updateCheckBtn.listeners.click();
+  assert.equal(events.length, 3);
+});
+
+test("never installs a failed download and permits a fresh retry", async () => {
+  let downloads = 0, installs = 0;
+  const p = await panel({}, {
+    checkUpdate: () => ({ version: "0.2.3", release_available: true }),
+    downloadUpdate: () => { if (++downloads === 1) throw new Error("签名校验失败"); },
+    installUpdate: () => { installs++; },
+  });
+  assert.equal(installs, 0);
+  assert.match(p.text("updateHint"), /下载失败/);
+  assert.equal(p.elements.updateHint.title, "签名校验失败");
+  assert.equal(p.elements.updateCheckBtn.disabled, false);
+  assert.equal(p.elements.panel.inert, false);
+  await p.elements.updateCheckBtn.listeners.click();
+  assert.equal(downloads, 2);
+  assert.equal(installs, 1);
+});
+
+test("restores the panel after an installation failure and uses fresh version metadata on retry", async () => {
+  const versions = [];
+  const p = await panel({}, {
+    checkUpdate: () => ({ version: versions.length ? "0.2.4" : "0.2.3", release_available: true }),
+    installUpdate: ({ version }) => {
+      versions.push(version);
+      if (versions.length === 1) throw new Error("权限不足");
+    },
+  });
+  assert.match(p.text("updateHint"), /安装失败/);
+  assert.equal(p.elements.updateCheckBtn.disabled, false);
+  assert.equal(p.elements.panel.inert, false);
+  await p.elements.updateCheckBtn.listeners.click();
+  assert.deepEqual(versions, ["0.2.3", "0.2.4"]);
+});
+
+test("cancels installation when native operations cannot drain and restores interaction", async () => {
+  let elements, releaseAutostart, saving;
+  let installs = 0, time = 0;
+  const p = await panel({}, {
+    clock: { now: () => { time += 40000; return time; } },
+    onReady: (value) => { elements = value; },
+    checkUpdate: () => ({ version: "0.2.3", release_available: true }),
+    setAutostart: () => new Promise((resolve) => { releaseAutostart = resolve; }),
+    downloadUpdate: () => {
+      elements.autostartSwitch.checked = true;
+      saving = elements.autostartSwitch.listeners.change();
+    },
+    installUpdate: () => { installs++; },
+  });
+  assert.equal(installs, 0);
+  assert.match(p.text("updateHint"), /准备安装失败/);
+  assert.equal(p.elements.panel.inert, false);
+  assert.equal(p.elements.updateCheckBtn.disabled, false);
+  releaseAutostart(true);
+  await saving;
+});
+
+test("shows check errors without locking controls and lets the user retry", async () => {
+  let checks = 0;
+  const p = await panel({}, {
+    checkUpdate: () => {
+      if (++checks === 1) throw new Error("网络不可用");
+      return { version: null, release_available: true };
+    },
+  });
+  assert.match(p.text("updateHint"), /检查失败/);
+  assert.equal(p.elements.updateHint.title, "网络不可用");
+  assert.equal(p.elements.panel.inert, false);
+  await p.elements.updateCheckBtn.listeners.click();
+  assert.match(p.text("updateHint"), /已是最新版本/);
 });
 
 test("initializes the Windows backdrop without using a different UI", async () => {

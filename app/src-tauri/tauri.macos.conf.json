@@ -1,6 +1,13 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
-    "resources": ["bin/m1ddc", "bin/display-info"]
+    "macOS": {
+      "signingIdentity": "-"
+    },
+    "resources": {
+      "bin/m1ddc": "bin/m1ddc",
+      "bin/display-info": "bin/display-info",
+      "icons/Assets.car": "Assets.car"
+    }
   }
 }

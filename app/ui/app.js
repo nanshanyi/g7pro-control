@@ -1,5 +1,15 @@
 (() => {
-  const { invoke } = window.__TAURI__.core;
+  const { invoke: nativeInvoke } = window.__TAURI__.core;
+  let activeInvocations = 0;
+
+  async function invoke(name, args) {
+    activeInvocations++;
+    try {
+      return await nativeInvoke(name, args);
+    } finally {
+      activeInvocations--;
+    }
+  }
 
   const META = {
     luminance: { label: "亮度" },
@@ -551,7 +561,7 @@
 
   // 窗口每次获得焦点只做节流刷新：3 秒内不重复探测；有未落盘的滑杆写入时跳过
   function refreshIfStale() {
-    if (busy || hasPendingWrites()) return;
+    if ($("panel").inert || busy || hasPendingWrites()) return;
     if (Date.now() - lastRefresh < REFRESH_MIN_MS) return;
     refresh(false);
   }
@@ -611,6 +621,71 @@
     }
   }
 
+  async function bindUpdater() {
+    const button = $("updateCheckBtn");
+    const hint = $("updateHint");
+    const panel = $("panel");
+    const interval = 6 * 60 * 60 * 1000;
+    let currentVersion = "";
+    let updating = false;
+    let lastCheck = 0;
+    const label = (text) => (currentVersion ? "v" + currentVersion + " · " : "") + text;
+
+    async function checkUpdates() {
+      if (updating) return;
+      updating = true;
+      lastCheck = Date.now();
+      button.disabled = true;
+      hint.title = "";
+      hint.textContent = label("正在检查更新…");
+      let step = "检查";
+      let installed = false;
+      try {
+        const update = await invoke("check_update");
+        if (!update.version) {
+          hint.textContent = label(update.release_available ? "已是最新版本" : "暂无更新信息");
+          return;
+        }
+        const version = update.version;
+        step = "下载";
+        hint.textContent = label("正在下载 v" + version + "…");
+        await invoke("download_update", { version });
+        step = "准备安装";
+        panel.inert = true;
+        hint.textContent = label("等待当前操作完成…");
+        const deadline = Date.now() + 30000;
+        while (activeInvocations || busy || hasPendingWrites()) {
+          if (Date.now() >= deadline) throw new Error("当前操作尚未完成，请稍后重试");
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        step = "安装";
+        hint.textContent = label("正在安装 v" + version + "…");
+        await invoke("install_update", { version });
+        installed = true;
+        hint.textContent = "更新已安装，正在重启…";
+      } catch (error) {
+        hint.textContent = label(step + "失败，请稍后重试");
+        hint.title = (error && error.message) || String(error);
+      } finally {
+        if (!installed) {
+          updating = false;
+          button.disabled = false;
+          panel.inert = false;
+        }
+      }
+    }
+
+    button.addEventListener("click", checkUpdates);
+    try {
+      currentVersion = await invoke("app_version");
+    } catch (error) {}
+    window.setInterval(() => checkUpdates(), interval);
+    window.addEventListener("focus", () => {
+      if (Date.now() - lastCheck >= interval) checkUpdates();
+    });
+    await checkUpdates();
+  }
+
   async function init() {
     try {
       document.documentElement.dataset.platform = await invoke("platform");
@@ -652,6 +727,7 @@
     await refresh(true);
 
     window.addEventListener("focus", refreshIfStale);
+    await bindUpdater();
   }
 
   document.addEventListener("DOMContentLoaded", init);

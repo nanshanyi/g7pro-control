@@ -96,6 +96,11 @@
         <input id="autostartSwitch" class="setting-switch" type="checkbox" role="switch" disabled aria-describedby="autostartHint" />
       </label>
       <div class="hint" id="autostartHint" role="status">登录后在托盘运行</div>
+      <div class="setting-row update-row">
+        <span>自动更新</span>
+        <button id="updateCheckBtn" class="btn" type="button" disabled>检查更新</button>
+      </div>
+      <div class="hint" id="updateHint" role="status" aria-live="polite">启动时自动检查并安装新版</div>
     </section>
 
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>

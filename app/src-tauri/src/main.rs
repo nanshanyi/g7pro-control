@@ -11,9 +11,13 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewWindow,
 };
+#[cfg(not(target_os = "macos"))]
 use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 
 mod ddc;
+#[cfg(target_os = "macos")]
+mod macos_autostart;
+mod updater;
 #[cfg(target_os = "windows")]
 mod windows_frame;
 
@@ -72,11 +76,18 @@ fn platform() -> &'static str {
 
 #[tauri::command]
 fn autostart_status(app: AppHandle) -> Result<bool, String> {
-    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+    #[cfg(target_os = "macos")]
+    let manager = app.state::<macos_autostart::MacAutostart>();
+    #[cfg(not(target_os = "macos"))]
+    let manager = app.autolaunch();
+    manager.is_enabled().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    let manager = app.state::<macos_autostart::MacAutostart>();
+    #[cfg(not(target_os = "macos"))]
     let manager = app.autolaunch();
     if enabled {
         manager.enable()
@@ -449,10 +460,19 @@ fn main() {
         return;
     }
 
-    tauri::Builder::default()
-        .plugin(tauri_plugin_autostart::Builder::new().build())
+    let builder = tauri::Builder::default();
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_autostart::Builder::new().build());
+
+    builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::UpdateState::default())
         .invoke_handler(tauri::generate_handler![
             platform,
+            updater::app_version,
+            updater::check_update,
+            updater::download_update,
+            updater::install_update,
             autostart_status,
             set_autostart,
             probe,
@@ -466,7 +486,14 @@ fn main() {
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+                let manager = macos_autostart::MacAutostart::new(app.handle())?;
+                if let Err(error) = manager.migrate() {
+                    eprintln!("更新开机自启注册失败：{error}");
+                }
+                app.manage(manager);
+            }
 
             // 打包的 m1ddc 位于资源目录 bin/m1ddc，优先于系统安装版本
             if let Ok(dir) = app.path().resource_dir() {

@@ -21,20 +21,15 @@ func savePNG(_ ctx: CGContext, _ path: String) {
 
 // --- App icon 1024 ---
 let ctx = makeContext(1024, 1024)
-let rect = CGRect(x: 64, y: 64, width: 896, height: 896)
-ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 200, cornerHeight: 200, transform: nil))
-ctx.setFillColor(CGColor(red: 0.04, green: 0.48, blue: 0.96, alpha: 1))
-ctx.fillPath()
-
-ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-ctx.setLineWidth(46)
-ctx.setLineCap(.round)
-ctx.setLineJoin(.round)
-ctx.addPath(CGPath(roundedRect: CGRect(x: 232, y: 396, width: 560, height: 330),
-                   cornerWidth: 36, cornerHeight: 36, transform: nil))
-ctx.strokePath()
-ctx.move(to: CGPoint(x: 512, y: 396)); ctx.addLine(to: CGPoint(x: 512, y: 292)); ctx.strokePath()
-ctx.move(to: CGPoint(x: 386, y: 286)); ctx.addLine(to: CGPoint(x: 638, y: 286)); ctx.strokePath()
+let sourceURL = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent("app/app-icon.png")
+guard let source = CGImageSourceCreateWithURL(sourceURL as CFURL, nil),
+      let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+    fatalError("Cannot read app/app-icon.png")
+}
+ctx.interpolationQuality = .high
+ctx.draw(image, in: CGRect(x: 0, y: 0, width: 1024, height: 1024))
 savePNG(ctx, outDir + "/icon-1024.png")
 
 // --- Tray template 32x32 (black glyph, alpha mask) ---
