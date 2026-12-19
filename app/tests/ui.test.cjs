@@ -66,6 +66,8 @@ async function panel(status, options = {}) {
   const window = {
     __TAURI__: { core: { invoke: async (name, args) =>
       name === "platform" ? options.platform || "macos"
+        : name === "autostart_status" ? options.autostart || false
+        : name === "set_autostart" ? options.setAutostart ? options.setAutostart(args) : args.enabled
         : name === "probe" ? probe : name === "list_presets" ? options.presets || []
         : name === "set_value" && options.setValue ? options.setValue(args) : [] } },
     addEventListener: () => {},
@@ -98,6 +100,32 @@ test("initializes the Windows backdrop without using a different UI", async () =
   assert.equal(p.root.dataset.platform, "windows");
   assert.deepEqual(p.elements.fastControls.children.map((row) => row.dataset.id), ["luminance", "volume"]);
   assert.equal(p.elements.mainArea.classList.contains("hidden"), false);
+});
+
+test("loads and changes the system autostart setting independently of the monitor", async () => {
+  const calls = [];
+  const p = await panel({}, {
+    autostart: true,
+    setAutostart: ({ enabled }) => { calls.push(enabled); return enabled; },
+  });
+  const toggle = p.elements.autostartSwitch;
+  assert.equal(toggle.checked, true);
+  await p.refresh({ ok: false });
+  toggle.checked = false;
+  await toggle.listeners.change();
+  assert.deepEqual(calls, [false]);
+  assert.equal(toggle.checked, false);
+  assert.equal(toggle.disabled, false);
+});
+
+test("reverts the autostart switch and reports failure when registration is rejected", async () => {
+  const p = await panel({}, { setAutostart: () => { throw new Error("拒绝访问"); } });
+  const toggle = p.elements.autostartSwitch;
+  toggle.checked = true;
+  await toggle.listeners.change();
+  assert.equal(toggle.checked, false);
+  assert.equal(toggle.disabled, false);
+  assert.match(p.text("autostartHint"), /保存失败：拒绝访问/);
 });
 
 test("shows output resolution, refresh rates, HDR and FreeSync", async () => {

@@ -586,12 +586,38 @@
     window.addEventListener("resize", fire);
   }
 
+  async function bindAutostart() {
+    const toggle = $("autostartSwitch");
+    const hint = $("autostartHint");
+    toggle.addEventListener("change", async () => {
+      const enabled = toggle.checked;
+      toggle.disabled = true;
+      hint.textContent = "正在保存…";
+      try {
+        toggle.checked = await invoke("set_autostart", { enabled });
+        hint.textContent = "登录后在托盘运行";
+      } catch (e) {
+        toggle.checked = !enabled;
+        hint.textContent = "保存失败：" + ((e && e.message) || String(e));
+      } finally {
+        toggle.disabled = false;
+      }
+    });
+    try {
+      toggle.checked = await invoke("autostart_status");
+      toggle.disabled = false;
+    } catch (e) {
+      hint.textContent = "无法读取自启设置：" + ((e && e.message) || String(e));
+    }
+  }
+
   async function init() {
     try {
       document.documentElement.dataset.platform = await invoke("platform");
     } catch (e) {}
     bindDisc();
     bindResize();
+    await bindAutostart();
 
     $("refreshBtn").addEventListener("click", () => refresh(true));
     $("retryBtn").addEventListener("click", () => refresh(true));

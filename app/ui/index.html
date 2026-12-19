@@ -90,6 +90,14 @@
       </section>
     </div>
 
+    <section class="panel-settings" aria-label="应用设置">
+      <label class="setting-row" for="autostartSwitch">
+        <span>开机自启</span>
+        <input id="autostartSwitch" class="setting-switch" type="checkbox" role="switch" disabled aria-describedby="autostartHint" />
+      </label>
+      <div class="hint" id="autostartHint" role="status">登录后在托盘运行</div>
+    </section>
+
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </div>
   <script src="app.js"></script>

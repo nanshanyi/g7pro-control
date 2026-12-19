@@ -4,11 +4,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(target_os = "windows")]
+use std::sync::Mutex;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewWindow,
 };
+use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 
 mod ddc;
 #[cfg(target_os = "windows")]
@@ -23,9 +26,69 @@ const TRAY_RGBA: &[u8] = include_bytes!("../icons/tray-win.rgba");
 static PANEL_GENERATION: AtomicU64 = AtomicU64::new(0);
 static TRAY_MOUSE_DOWN: AtomicBool = AtomicBool::new(false);
 
+#[cfg(any(target_os = "windows", test))]
+#[derive(Default)]
+struct PanelOpening {
+    generation: u64,
+    active: bool,
+}
+
+#[cfg(any(target_os = "windows", test))]
+impl PanelOpening {
+    fn begin(&mut self) -> u64 {
+        self.generation += 1;
+        self.active = true;
+        self.generation
+    }
+
+    fn cancel(&mut self) {
+        self.generation += 1;
+        self.active = false;
+    }
+
+    fn is_current(&self, generation: u64) -> bool {
+        self.active && self.generation == generation
+    }
+
+    fn finish(&mut self, generation: u64) -> bool {
+        if !self.is_current(generation) {
+            return false;
+        }
+        self.active = false;
+        true
+    }
+}
+
+#[cfg(target_os = "windows")]
+static WINDOWS_OPENING: Mutex<PanelOpening> = Mutex::new(PanelOpening {
+    generation: 0,
+    active: false,
+});
+
 #[tauri::command]
 fn platform() -> &'static str {
     std::env::consts::OS
+}
+
+#[tauri::command]
+fn autostart_status(app: AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let manager = app.autolaunch();
+    if enabled {
+        manager.enable()
+    } else {
+        manager.disable()
+    }
+    .map_err(|e| e.to_string())?;
+    let actual = manager.is_enabled().map_err(|e| e.to_string())?;
+    if actual != enabled {
+        return Err("系统未保存开机自启设置".into());
+    }
+    Ok(actual)
 }
 
 #[tauri::command]
@@ -41,10 +104,23 @@ async fn set_value(id: String, value: i64) -> ddc::SetOut {
 #[tauri::command]
 fn hide_panel(window: WebviewWindow) {
     PANEL_GENERATION.fetch_add(1, Ordering::SeqCst);
+    #[cfg(target_os = "windows")]
+    WINDOWS_OPENING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .cancel();
     let _ = window.hide();
 }
 
 fn hide_panel_if_unfocused(window: WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    if WINDOWS_OPENING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .active
+    {
+        return;
+    }
     let generation = PANEL_GENERATION.load(Ordering::SeqCst);
     // 失焦可能先于同一次托盘点击到达，等点击处理完后再确认是否仍需隐藏。
     tauri::async_runtime::spawn_blocking(move || {
@@ -56,6 +132,45 @@ fn hide_panel_if_unfocused(window: WebviewWindow) {
                 && !window.is_focused().unwrap_or(true)
             {
                 let _ = window.hide();
+            }
+        });
+    });
+}
+
+fn show_panel(window: WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    let generation = WINDOWS_OPENING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .begin();
+    let _ = window.show();
+    let _ = window.set_focus();
+    #[cfg(target_os = "windows")]
+    tauri::async_runtime::spawn_blocking(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let app = window.app_handle().clone();
+        let focus_window = window.clone();
+        let _ = app.run_on_main_thread(move || {
+            let current = WINDOWS_OPENING
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_current(generation);
+            if current
+                && focus_window.is_visible().unwrap_or(false)
+                && !focus_window.is_focused().unwrap_or(true)
+                && windows_frame::foreground_is_tray()
+            {
+                let _ = focus_window.set_focus();
+            }
+        });
+        std::thread::sleep(std::time::Duration::from_millis(75));
+        let _ = app.run_on_main_thread(move || {
+            let current = WINDOWS_OPENING
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .finish(generation);
+            if current {
+                hide_panel_if_unfocused(window);
             }
         });
     });
@@ -217,7 +332,7 @@ fn toggle_panel(app: &AppHandle, pos: PhysicalPosition<f64>) {
     };
     PANEL_GENERATION.fetch_add(1, Ordering::SeqCst);
     if win.is_visible().unwrap_or(false) {
-        let _ = win.hide();
+        hide_panel(win);
         return;
     }
     let size = win
@@ -246,8 +361,7 @@ fn toggle_panel(app: &AppHandle, pos: PhysicalPosition<f64>) {
         let _ = win.eval(format!(
             "document.documentElement.style.setProperty('--panel-max-height', '{limit}px')"
         ));
-        let _ = win.show();
-        let _ = win.set_focus();
+        show_panel(win);
         return;
     }
 
@@ -296,8 +410,7 @@ fn toggle_panel(app: &AppHandle, pos: PhysicalPosition<f64>) {
         y = y.clamp(min_y, max_y);
     }
     let _ = win.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
-    let _ = win.show();
-    let _ = win.set_focus();
+    show_panel(win);
 }
 
 fn main() {
@@ -312,8 +425,11 @@ fn main() {
     }
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             platform,
+            autostart_status,
+            set_autostart,
             probe,
             set_value,
             hide_panel,
@@ -412,7 +528,7 @@ fn main() {
 }
 
 #[cfg(test)]
-mod panel_geometry_tests {
+mod panel_tests {
     use super::*;
     use tauri::{PhysicalRect, PhysicalSize};
 
@@ -452,5 +568,37 @@ mod panel_geometry_tests {
             fit_windows_panel(area(-1920, 48, 1920, 1032), 1.0, 680.0, -2000.0, 600.0);
         assert_eq!(position, PhysicalPosition::new(-1914, 54));
         assert!(position.y as f64 + size.height <= 1074.0);
+    }
+
+    #[test]
+    fn initial_focus_loss_is_protected_until_opening_settles() {
+        let mut state = PanelOpening::default();
+        let request = state.begin();
+        assert!(state.active);
+        assert!(state.is_current(request));
+        assert!(state.finish(request));
+        assert!(!state.active);
+    }
+
+    #[test]
+    fn closing_cancels_a_pending_focus_request() {
+        let mut state = PanelOpening::default();
+        let request = state.begin();
+        state.cancel();
+        assert!(!state.is_current(request));
+        assert!(!state.finish(request));
+        assert!(!state.active);
+    }
+
+    #[test]
+    fn a_stale_request_cannot_end_the_next_opening() {
+        let mut state = PanelOpening::default();
+        let old = state.begin();
+        state.cancel();
+        let new = state.begin();
+        assert!(!state.finish(old));
+        assert!(state.active);
+        assert!(state.is_current(new));
+        assert!(state.finish(new));
     }
 }

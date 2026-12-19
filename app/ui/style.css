@@ -247,6 +247,15 @@ input[type="range"].slider:focus-visible::-webkit-slider-thumb { outline: 2px so
 .display-status dt { color: var(--muted-fg); white-space: nowrap; }
 .display-status dd { margin: 0; white-space: nowrap; }
 .mono-muted { color: var(--muted-fg); font-size: 10px; }
+.panel-settings { margin: 0 20px; padding: 12px 0 14px; border-top: 0.5px solid var(--border); }
+.setting-row { display: flex; align-items: center; justify-content: space-between; font-size: 12px; cursor: pointer; }
+.setting-switch { -webkit-appearance: none; appearance: none; width: 30px; height: 18px; margin: 0; padding: 2px; border: 0; border-radius: 10px; background: var(--track); cursor: pointer; }
+.setting-switch::before { content: ""; display: block; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); }
+.setting-switch:checked { background: var(--accent); }
+.setting-switch:checked::before { transform: translateX(12px); }
+.setting-switch:disabled { opacity: 0.5; cursor: default; }
+.setting-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.panel-settings .hint { margin-top: 5px; }
 .state-box { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 12px 24px 24px; text-align: center; }
 .state-title { font-size: 13px; font-weight: 550; }
 .state-msg { color: var(--muted-fg); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }

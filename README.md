@@ -23,6 +23,7 @@
 - 失焦自动收起；折叠状态记忆；窗口高度随内容自适应。
 - 半透玻璃面板：macOS 26+ 使用原生 Liquid Glass，旧版 macOS 回退 Popover 磨砂；Windows 10/11 使用 Acrylic。跟随系统深浅色，系统要求减少透明度时使用实色底，文字与控件不整体降透明度。
 - 托盘 / 菜单栏常驻，macOS 为 `Accessory` 策略（不占 Dock），菜单栏图标为模板图（随深浅色反显）。
+- 面板底部提供「开机自启」开关，首次使用默认关闭；开启后在用户登录时启动并常驻托盘，不自动展开面板。状态读取和保存均走系统注册，macOS 使用 LaunchAgent，Windows 使用当前用户的启动注册项；应用需保留在固定安装路径。
 - 面板弹在托盘图标所在的那块屏幕内（按该屏原点与菜单栏/任务栏位置计算，多屏坐标不越界）。
 - 窗口获得焦点时最多 3 秒刷新一次；有未落盘的滑杆值时跳过聚焦刷新；后端对 DDC 读写串行加锁。
 - 预设存放在 `~/Library/Application Support/local.lee.hisensemonitorcontrol/presets.json`（Windows 为应用数据目录）。
