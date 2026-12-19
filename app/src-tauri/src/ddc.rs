@@ -535,6 +535,201 @@ mod imp {
         fn DestroyPhysicalMonitor(hmon: isize) -> i32;
     }
 
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegOpenKeyExW(
+            hkey: usize,
+            subkey: *const u16,
+            options: u32,
+            sam: u32,
+            result: *mut usize,
+        ) -> i32;
+        fn RegQueryValueExW(
+            hkey: usize,
+            name: *const u16,
+            reserved: *mut u32,
+            kind: *mut u32,
+            data: *mut u8,
+            size: *mut u32,
+        ) -> i32;
+        fn RegEnumKeyExW(
+            hkey: usize,
+            index: u32,
+            name: *mut u16,
+            name_len: *mut u32,
+            reserved: *mut u32,
+            class: *mut u16,
+            class_len: *mut u32,
+            last_write: *mut u64,
+        ) -> i32;
+        fn RegCloseKey(hkey: usize) -> i32;
+    }
+
+    const HKEY_LOCAL_MACHINE: usize = 0x8000_0002u32 as i32 as isize as usize;
+    const KEY_READ: u32 = 0x20019;
+    const REG_BINARY: u32 = 3;
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn from_wide(buf: &[u16]) -> String {
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        String::from_utf16_lossy(&buf[..end])
+    }
+
+    /// 解析 EDID 的 0xFC 显示器名称描述符（如 27G7S-PRO）。
+    fn parse_edid_name(edid: &[u8]) -> Option<String> {
+        let end = edid.len().min(128);
+        let mut off = 54;
+        while off + 18 <= end {
+            let block = &edid[off..off + 18];
+            if block[3] == 0xFC {
+                let raw = &block[5..18];
+                let cut = raw
+                    .iter()
+                    .position(|&b| b == 0 || b == 0x0A || b == 0x0D)
+                    .unwrap_or(raw.len());
+                let text: String = raw[..cut]
+                    .iter()
+                    .map(|&b| b as char)
+                    .filter(|c| c.is_ascii_graphic() || *c == ' ')
+                    .collect();
+                let t = text.trim();
+                if !t.is_empty() {
+                    return Some(t.to_string());
+                }
+            }
+            off += 18;
+        }
+        None
+    }
+
+    /// 从注册表 Enum\DISPLAY\<HEC1143>\*\Device Parameters\EDID 读取该型号的 EDID。
+    fn read_edid_name(model_id: &str) -> Option<String> {
+        let base = wide(&format!(
+            "SYSTEM\\CurrentControlSet\\Enum\\DISPLAY\\{model_id}"
+        ));
+        let mut root: usize = 0;
+        if unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, base.as_ptr(), 0, KEY_READ, &mut root) } != 0
+        {
+            return None;
+        }
+        let mut found = None;
+        let mut index = 0u32;
+        loop {
+            let mut name = [0u16; 256];
+            let mut len = name.len() as u32;
+            let rc = unsafe {
+                RegEnumKeyExW(
+                    root,
+                    index,
+                    name.as_mut_ptr(),
+                    &mut len,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            };
+            if rc != 0 {
+                break;
+            }
+            index += 1;
+            let instance = String::from_utf16_lossy(&name[..len as usize]);
+            let path = wide(&format!(
+                "SYSTEM\\CurrentControlSet\\Enum\\DISPLAY\\{model_id}\\{instance}\\Device Parameters"
+            ));
+            let mut key: usize = 0;
+            if unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.as_ptr(), 0, KEY_READ, &mut key) }
+                == 0
+            {
+                let value = wide("EDID");
+                let mut kind = 0u32;
+                let mut size = 0u32;
+                let rc = unsafe {
+                    RegQueryValueExW(
+                        key,
+                        value.as_ptr(),
+                        std::ptr::null_mut(),
+                        &mut kind,
+                        std::ptr::null_mut(),
+                        &mut size,
+                    )
+                };
+                if rc == 0 && kind == REG_BINARY && size > 0 && size <= 4096 {
+                    let mut buf = vec![0u8; size as usize];
+                    let rc = unsafe {
+                        RegQueryValueExW(
+                            key,
+                            value.as_ptr(),
+                            std::ptr::null_mut(),
+                            &mut kind,
+                            buf.as_mut_ptr(),
+                            &mut size,
+                        )
+                    };
+                    if rc == 0 {
+                        found = parse_edid_name(&buf[..size as usize]);
+                    }
+                }
+                unsafe { RegCloseKey(key) };
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        unsafe { RegCloseKey(root) };
+        found
+    }
+
+    /// 逻辑显示器对应的 EDID 型号名。Windows 的物理显示器描述只是通用驱动名
+    /// （"Generic PnP Monitor"），真实型号要从 EDID 取。
+    fn edid_monitor_name(hmon: Hmonitor) -> Option<String> {
+        use windows::core::PCWSTR;
+        use windows::Win32::Graphics::Gdi::{
+            EnumDisplayDevicesW, GetMonitorInfoW, DISPLAY_DEVICEW, HMONITOR, MONITORINFO,
+            MONITORINFOEXW,
+        };
+        let mut info = MONITORINFOEXW {
+            monitorInfo: MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFOEXW>() as u32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        if !unsafe {
+            GetMonitorInfoW(
+                HMONITOR(hmon as *mut core::ffi::c_void),
+                &mut info.monitorInfo,
+            )
+        }
+        .as_bool()
+        {
+            return None;
+        }
+        let mut device = DISPLAY_DEVICEW {
+            cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
+            ..Default::default()
+        };
+        if !unsafe { EnumDisplayDevicesW(PCWSTR(info.szDevice.as_ptr()), 0, &mut device, 0) }
+            .as_bool()
+        {
+            return None;
+        }
+        let id = from_wide(&device.DeviceID);
+        // 形如 MONITOR\HEC1143\{4d36e96e-...}\0005，取 HEC1143 去 Enum\DISPLAY 下找 EDID。
+        let model = id
+            .strip_prefix("MONITOR\\")
+            .or_else(|| id.strip_prefix("DISPLAY\\"))?
+            .split('\\')
+            .next()?;
+        if model.is_empty() {
+            return None;
+        }
+        read_edid_name(model)
+    }
+
     extern "system" fn enum_cb(hmon: Hmonitor, _hdc: Hdc, _rc: *mut Rect, data: Lparam) -> i32 {
         unsafe {
             let v = &mut *(data as *mut Vec<Hmonitor>);
@@ -642,13 +837,19 @@ mod imp {
                     .map(|(value, _)| value)
                     .filter(|value| *value > 0 && *value < 65535)
                     .map(|value| value as f64 / 100.0);
-                found = Some((i, desc_of(&m.physical), controls, status));
+                found = Some((
+                    i,
+                    desc_of(&m.physical),
+                    m.logical.and_then(edid_monitor_name),
+                    controls,
+                    status,
+                ));
                 break;
             }
         }
         destroy_all(&mons);
         match found {
-            Some((ord, name, controls, status)) => {
+            Some((ord, name, edid_name, controls, status)) => {
                 if let Ok(mut g) = TARGET.lock() {
                     *g = Some((name.clone(), ord));
                 }
@@ -662,7 +863,7 @@ mod imp {
                 };
                 ProbeOut {
                     ok: true,
-                    display: name,
+                    display: edid_name.unwrap_or(name),
                     error: String::new(),
                     input_label,
                     controls,
@@ -722,6 +923,47 @@ mod imp {
             }
         } else {
             SetOut::fail(format!("写入目标显示器「{}」失败", target_name))
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn edid_with_descriptor(kind: u8, text: &[u8]) -> Vec<u8> {
+            let mut edid = vec![0u8; 128];
+            edid[54..57].copy_from_slice(&[0, 0, 0]);
+            edid[57] = kind;
+            edid[58] = 0;
+            let n = text.len().min(13);
+            edid[59..59 + n].copy_from_slice(&text[..n]);
+            if n < 13 {
+                edid[59 + n] = 0x0A;
+            }
+            edid
+        }
+
+        #[test]
+        fn parses_edid_monitor_name_descriptor() {
+            let edid = edid_with_descriptor(0xFC, b"27G7S-PRO\n");
+            assert_eq!(parse_edid_name(&edid).as_deref(), Some("27G7S-PRO"));
+        }
+
+        #[test]
+        fn ignores_other_edid_descriptors_and_blank_names() {
+            assert_eq!(
+                parse_edid_name(&edid_with_descriptor(0xFF, b"SN12345\n")),
+                None
+            );
+            assert_eq!(parse_edid_name(&edid_with_descriptor(0xFC, b"   ")), None);
+            assert_eq!(parse_edid_name(&[]), None);
+        }
+
+        #[test]
+        fn rejects_short_or_truncated_edid() {
+            let mut edid = edid_with_descriptor(0xFC, b"27G7S-PRO");
+            edid.truncate(60);
+            assert_eq!(parse_edid_name(&edid), None);
         }
     }
 }

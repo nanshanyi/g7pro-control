@@ -319,6 +319,7 @@ DDC 写入 `0x14` 后读回 RGB 增益（0x16/18/1A）的结果：
 - 显示器闲置约 20 分钟自动休眠；休眠时 `display list` 仍能读到 EDID，但所有 `get` 返回 `no valid reply`。
 - 唤醒后 1–2 秒内链路不稳（约 1/5 次 `no valid reply`），几秒后恢复；后端对非“Unsupported”错误最多重试两次（120ms / 350ms）。
 - 写入使用探测到的目标身份：macOS 每次重新列举，优先按 UUID 定位，缺失时按 EDID 名称查找有应答的链路；Windows 按描述+枚举序号匹配。找不到目标时取消写入。
+- Windows 的物理显示器描述通常只是通用驱动名（Generic PnP Monitor）；面板显示名称优先解析注册表 `Enum\DISPLAY\<EDID 型号>\*\Device Parameters` 下 EDID 的 0xFC 显示器名称描述符（如 27G7S-PRO），解析失败时回退到物理描述。DDC 目标匹配仍按物理描述+枚举序号。
 - 当前应用只开放既定的 VCP 白名单，不执行任意厂商命令、直接寄存器写入或固件操作。不能据此认为 DDC/CI 通道天然安全：私有命令可能访问底层硬件，不能盲写，也不能保证通过 OSD 重置恢复。
 
 ### USB-C / DP 双机切换记录
