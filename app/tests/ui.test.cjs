@@ -88,6 +88,18 @@ async function panel(status, options = {}) {
   };
 }
 
+test("shows the detected monitor name and updates it on refresh", async () => {
+  const p = await panel({});
+  assert.equal(p.text("modelName"), "27G7S-PRO");
+  await p.refresh({ ok: true, display: "Another Monitor", controls: {}, status: {} });
+  assert.equal(p.text("modelName"), "Another Monitor");
+  assert.equal(p.elements.modelName.title, "Another Monitor");
+  await p.refresh({ ok: true, display: "", controls: {}, status: {} });
+  assert.equal(p.text("modelName"), "显示器");
+  await p.refresh({ ok: false });
+  assert.equal(p.text("modelName"), "未发现显示器");
+});
+
 test("initializes the Windows backdrop without using a different UI", async () => {
   const p = await panel({}, {
     platform: "windows",

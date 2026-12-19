@@ -494,7 +494,7 @@
       return;
     }
 
-    model.textContent = "G7 Pro";
+    model.textContent = S.display || "显示器";
     model.title = S.display || "显示器";
     status.textContent = "已连接" + (S.input_label ? " · " + S.input_label : "");
     dot.classList.add("on");

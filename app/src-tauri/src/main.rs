@@ -112,6 +112,16 @@ fn hide_panel(window: WebviewWindow) {
     let _ = window.hide();
 }
 
+#[cfg(target_os = "windows")]
+fn left_mouse_down() -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetAsyncKeyState(vkey: i32) -> i16;
+    }
+    const VK_LBUTTON: i32 = 0x01;
+    unsafe { (GetAsyncKeyState(VK_LBUTTON) as u16 & 0x8000) != 0 }
+}
+
 fn hide_panel_if_unfocused(window: WebviewWindow) {
     #[cfg(target_os = "windows")]
     if WINDOWS_OPENING
@@ -125,6 +135,21 @@ fn hide_panel_if_unfocused(window: WebviewWindow) {
     // 失焦可能先于同一次托盘点击到达，等点击处理完后再确认是否仍需隐藏。
     tauri::async_runtime::spawn_blocking(move || {
         std::thread::sleep(std::time::Duration::from_millis(75));
+        // Windows 的托盘点击事件要等鼠标松开才派发：按住期间不要抢先隐藏，
+        // 否则松开后的切换会看到面板“已隐藏”而重新打开，表现为闪烁且关不掉。
+        #[cfg(target_os = "windows")]
+        {
+            let mut held = false;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2000);
+            while left_mouse_down() && std::time::Instant::now() < deadline {
+                held = true;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            if held {
+                // 松开后给这次点击的托盘 Up 事件留出处理时间，由它来开关面板。
+                std::thread::sleep(std::time::Duration::from_millis(60));
+            }
+        }
         let app = window.app_handle().clone();
         let _ = app.run_on_main_thread(move || {
             if PANEL_GENERATION.load(Ordering::SeqCst) == generation
