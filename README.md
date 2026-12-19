@@ -119,6 +119,14 @@ DDC 写入 `0x14` 后读回 RGB 增益（0x16/18/1A）的结果：
 
 **已移除的电源模式：** `0xD6` 实测可读（当前 1，max 255），曾短暂实现后移除——关屏系统本身就能做，且显示器进入休眠后 DDC 完全无应答、写不回去，唤醒只能靠物理按键，风险大于价值。
 
+**KVM 独立切换调查（2026-12-19，只读）：**
+
+- OSD 选项为 USB-B、USB-C、自动。用户接线为 Mac → USB-C、PC → DP + USB-B；用户确认自动模式下键鼠随信号源切换。因此现有 `0x60` 信号源切换可联动 KVM，但不是已验证的独立 USB 上行控制。
+- 用户手动将 KVM 从自动改为 USB-C，电脑分别读取全部 `0x01–0xFF` VCP。仅 `0x0B/0x55` 出现差异；随后交叉读取亮度 60、对比度 50、音量 64，两码均依次回报 60、50、64，证明它们复用其他查询的读数，不能作为 KVM 状态。其他读数没有随此切换变化；USB-B 模式未测试。
+- 其他品牌常用的 KVM 码 `0xE7`（Dell）、`0xF3`（ASUS）在本机明确返回 Unsupported，未尝试写入。当前 USB 拓扑中，键鼠所在集线器为 Genesys `05e3:0610`，仅枚举 Hub 类接口，未发现显示器专用 HID 控制接口；不能据此排除未公开的 USB 厂商请求。
+- [LG 同平台逆向](https://github.com/shinyquagsire23/lg_display_manager)和 [Samsung MST9U 固件研究](https://github.com/franc1sc0sv/monitor-firmware)依赖各自型号的固件地址或补丁，不是可直接迁移的海信 KVM 命令。继续定位需要本型号固件中的设置表与命令处理函数，或厂商协议资料；目前没有该型号固件包，未定位独立 KVM 命令。
+- 用户已恢复自动，DDC 链路保持可读。本次未写未知命令，也未进入 ISP、导出/刷写固件或修改 USB 集线器端口。
+
 **DDC 链路行为：**
 
 - 显示器闲置约 20 分钟自动休眠；休眠时 `display list` 仍能读到 EDID，但所有 `get` 返回 `no valid reply`。
@@ -175,6 +183,10 @@ cd app
 npm install
 npx tauri build
 ```
+
+Windows 构建与 macOS 共用 `app/ui`，Tauri 自动合并 `tauri.windows.conf.json`，生成 NSIS 安装包及 `app/src-tauri/target/release/hisense-monitor-control.exe`。请退出旧进程后运行新产物，不要继续使用之前复制的 exe。GitHub Actions 的 **Build Windows** 工作流也会构建当前提交，产物名称包含提交 SHA，便于区分新旧版本。
+
+Windows 使用原生 Acrylic，WebView 与面板背景保持透明，避免深色 CSS 背景遮住玻璃、CSS 圆角与原生形状不一致而露出一圈半透明边。Windows 11 的材质与外轮廓由系统绘制；Windows 10 与系统关闭透明效果时，外观可能不同，不保证与 macOS Liquid Glass 完全一致。
 
 **前置条件**：显示器 OSD 里需开启 DDC/CI；必须直连显卡（经 KVM / 部分扩展坞可能丢 DDC）；显示器休眠时 DDC 无应答，唤醒后等几秒恢复。
 

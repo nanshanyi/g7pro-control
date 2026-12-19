@@ -621,6 +621,9 @@
   }
 
   async function init() {
+    try {
+      document.documentElement.dataset.platform = await invoke("platform");
+    } catch (e) {}
     bindDisc();
     bindResize();
 

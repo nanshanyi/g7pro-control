@@ -55,6 +55,7 @@ async function panel(status, options = {}) {
     return Object.values(elements).map(find).find(Boolean) || null;
   };
   const document = {
+    documentElement: new Element(),
     getElementById: (id) => elements[id] || null,
     createElement: () => new Element(),
     createDocumentFragment: () => Object.assign(new Element(), { fragment: true }),
@@ -64,7 +65,8 @@ async function panel(status, options = {}) {
   };
   const window = {
     __TAURI__: { core: { invoke: async (name, args) =>
-      name === "probe" ? probe : name === "list_presets" ? options.presets || []
+      name === "platform" ? options.platform || "macos"
+        : name === "probe" ? probe : name === "list_presets" ? options.presets || []
         : name === "set_value" && options.setValue ? options.setValue(args) : [] } },
     addEventListener: () => {},
   };
@@ -76,12 +78,27 @@ async function panel(status, options = {}) {
     text: (id) => elements[id].textContent,
     elements,
     disclosures,
+    root: document.documentElement,
     refresh: async (next) => {
       probe = next;
       await elements.refreshBtn.listeners.click();
     },
   };
 }
+
+test("initializes the Windows backdrop without using a different UI", async () => {
+  const p = await panel({}, {
+    platform: "windows",
+    controls: {
+      luminance: { value: 72, max: 100 },
+      volume: { value: 42, max: 100 },
+      mute: { value: 0, max: 1 },
+    },
+  });
+  assert.equal(p.root.dataset.platform, "windows");
+  assert.deepEqual(p.elements.fastControls.children.map((row) => row.dataset.id), ["luminance", "volume"]);
+  assert.equal(p.elements.mainArea.classList.contains("hidden"), false);
+});
 
 test("shows output resolution, refresh rates, HDR and FreeSync", async () => {
   const p = await panel({

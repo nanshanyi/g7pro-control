@@ -22,6 +22,11 @@ static PANEL_GENERATION: AtomicU64 = AtomicU64::new(0);
 static TRAY_MOUSE_DOWN: AtomicBool = AtomicBool::new(false);
 
 #[tauri::command]
+fn platform() -> &'static str {
+    std::env::consts::OS
+}
+
+#[tauri::command]
 async fn probe() -> ddc::ProbeOut {
     ddc::probe()
 }
@@ -235,6 +240,7 @@ fn main() {
 
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
+            platform,
             probe,
             set_value,
             hide_panel,
