@@ -197,7 +197,7 @@ Tauri 会自动合并 `tauri.windows.conf.json`，NSIS 安装包位于 `app/src-
 <details>
 <summary><b>发布签名更新（维护者）</b></summary>
 
-[Release 工作流](.github/workflows/release.yml)在推送 `v*` 标签时运行，也支持手动执行。发布前同步 `app/package.json`、`app/package-lock.json`、`Cargo.toml`、`Cargo.lock` 和 `tauri.conf.json` 的版本，标签必须为对应的稳定版，如 `v0.2.4`。工作流拒绝覆盖已发布的同版本。
+[Release 工作流](.github/workflows/release.yml)在推送 `v*` 标签时运行，也支持手动执行。发布前同步 `app/package.json`、`app/package-lock.json`、`Cargo.toml`、`Cargo.lock` 和 `tauri.conf.json` 的版本，标签必须为对应的稳定版，如 `v0.2.5`。同时在 `docs/releases/<标签>.md` 写好更新说明，工作流会把它作为 Release 正文（没有该文件时回退为 GitHub 自动生成的 compare 链接）。工作流拒绝覆盖已发布的同版本。
 
 仓库 Actions Secret `TAURI_SIGNING_PRIVATE_KEY` 保存更新私钥；密码通过 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 环境变量传入，目前为空。私钥不得放进仓库或共享给普通 PR 构建。更换密钥前必须设计迁移方案：已安装的应用只信任其内置公钥。
 
