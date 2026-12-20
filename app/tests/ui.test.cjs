@@ -396,6 +396,9 @@ test("switches each input with one click and keeps the current input disabled", 
     assert.equal(writes[0].id, "input");
     assert.equal(writes[0].value, target);
     assert.equal(button.textContent, label);
+    assert.equal(p.text("stateTitle"), "已切换到 " + label);
+    assert.equal(p.text("stateMsg").includes("重新扫描"), true);
+    assert.equal(p.elements.mainArea.classList.contains("hidden"), true);
   }
 });
 

@@ -429,6 +429,15 @@ mod imp {
             };
             return SetOut::fail(msg);
         }
+        // 输入源写入会让当前这条 DDC 链路随输入一起失联：读回没有意义，
+        // 若过渡期读到旧值还会触发补写，可能让显示器重新开始切换，故直接返回。
+        if id == "input" {
+            return SetOut {
+                ok: true,
+                value: val,
+                error: String::new(),
+            };
+        }
         // 写后读回校验：这台固件偶发第一次 set 返回成功但未生效（尤其 0x14），
         // 读回不一致时补写一次再返回最终读回值。
         let mut rb = get_control(&bin, idx, id).unwrap_or(val);
@@ -904,6 +913,15 @@ mod imp {
             return SetOut::fail(format!("目标显示器「{}」未连接，已取消写入", target_name));
         };
         let ok = unsafe { SetVCPFeature(mons[i].physical.h, code, val) };
+        // 与 macOS 相同：切换输入源后本链路会失联，读回/补写既无意义又可能重触发切换。
+        if ok != 0 && code == 0x60 {
+            destroy_all(&mons);
+            return SetOut {
+                ok: true,
+                value: val as i64,
+                error: String::new(),
+            };
+        }
         let mut rb = get_vcp(mons[i].physical.h, code)
             .map(|(cur, _)| cur)
             .unwrap_or(val as i64);

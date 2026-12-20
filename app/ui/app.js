@@ -206,8 +206,12 @@
       toast((r && r.error) || "切换输入源失败", true);
       return;
     }
-    toast("已切到 " + s.label + "：面板会随原输入失联，切回需在另一端或 OSD 操作");
-    await refresh(true);
+    // 切换后当前输入侧 DDC 会立即失联：不再探测过渡期的链路，直接显示切换结果，
+    // 避免额外的探测请求占用显示器切换过程；切回本机后可点「重新扫描」恢复。
+    S.ok = false;
+    S.stateTitle = "已切换到 " + s.label;
+    S.error = "当前电脑的 DDC 链路已随输入源断开；要切回请在另一台电脑或显示器 OSD 操作，切回后可点「重新扫描」";
+    render();
   }
 
   function renderSources() {
@@ -552,7 +556,7 @@
       status.textContent = "未连接";
       dot.classList.remove("on");
       $("statusSummary").textContent = "";
-      $("stateTitle").textContent = "未发现可控制的外接显示器";
+      $("stateTitle").textContent = S.stateTitle || "未发现可控制的外接显示器";
       $("stateMsg").textContent =
         S.error || "请确认显示器已开机，并处于 USB-C 输入（DDC/CI 需在 OSD 中开启）";
       stateBox.classList.remove("hidden");
@@ -605,6 +609,7 @@
     busy = false;
     lastRefresh = Date.now();
     S.ok = !!(p && p.ok);
+    S.stateTitle = "";
     S.display = (p && p.display) || "";
     S.error = (p && p.error) || "";
     S.input_label = (p && p.input_label) || "";
