@@ -73,7 +73,12 @@
 > - 尚无正式 Release 时，可按[本地构建](#本地构建)生成应用；Windows 也可从 [Build Windows 工作流](.github/workflows/windows.yml)的 Artifacts 获取产物。
 > - 首次使用需要手动安装带更新能力的版本，旧版本不会自动获得更新功能。
 
-更新包签名与系统应用签名是两回事：更新器只安装由项目更新密钥签名的包；当前 macOS 为 ad-hoc 签名（未提供 Developer ID 公证），Windows 未配置 Authenticode，首次安装可能出现系统安全提示。
+> [!IMPORTANT]
+> **首次安装会遇到系统安全提示**：当前 macOS 构建为 ad-hoc 签名（未做 Apple 公证），Windows 安装包未配置 Authenticode 签名，GitHub Release 下载的包首次打开可能被系统拦截。
+> - **macOS**：若提示“无法验证开发者”，右键 `Hisense Monitor Control.app` → **打开**，或到「系统设置 → 隐私与安全性」底部点**仍要打开**。
+> - **Windows**：若 SmartScreen 提示“Windows 已保护你的电脑”，点**更多信息 → 仍要运行**。
+>
+> 应用内的自动更新使用独立的更新包签名校验，与上述系统应用签名无关。
 
 ### 首次连接
 
