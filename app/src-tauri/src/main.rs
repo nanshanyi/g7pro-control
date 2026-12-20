@@ -472,11 +472,11 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app, event| {
+        .run(|_app, _event| {
             // 再次从 Finder/启动台点应用图标时保持无 Dock 图标的菜单栏形态
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = event {
-                let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                let _ = _app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             }
         });
 }
