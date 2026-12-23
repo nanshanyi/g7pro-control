@@ -14,6 +14,8 @@ use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 mod ddc;
 #[cfg(target_os = "macos")]
 mod macos_autostart;
+#[cfg(target_os = "macos")]
+mod macos_panel;
 mod updater;
 #[cfg(target_os = "windows")]
 mod windows_frame;
@@ -177,6 +179,9 @@ fn show_panel(window: WebviewWindow) {
         .unwrap_or_else(|e| e.into_inner())
         .begin();
     let _ = window.show();
+    #[cfg(target_os = "macos")]
+    macos_panel::make_key(&window);
+    #[cfg(not(target_os = "macos"))]
     let _ = window.set_focus();
     #[cfg(target_os = "windows")]
     tauri::async_runtime::spawn_blocking(move || {
@@ -450,6 +455,10 @@ fn main() {
                 .build(app)?;
 
             if let Some(win) = app.get_webview_window("main") {
+                #[cfg(target_os = "macos")]
+                if let Err(error) = macos_panel::configure(&win) {
+                    eprintln!("macOS 面板层级设置失败：{error}");
+                }
                 #[cfg(target_os = "windows")]
                 if let Ok(hwnd) = win.hwnd() {
                     if let Err(error) =
